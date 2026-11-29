@@ -1965,6 +1965,39 @@ test('removing a GTD reader advances in the displayed section only', async (t) =
 });
 
 
+test('GTD archive carries rapid reader navigation across a cleared selection', async (t) => {
+  const { api } = await import('../utils/api.js');
+  const { flushUndoables } = await import('../utils/undoableAction.js');
+  const original = useStore.getState();
+  const { getMessage, bulkArchive, getGtdSections } = api;
+  const rows = [1, 2, 3, 4].map(n => ({ ...MESSAGE, id: `gtd-chain-${n}`, message_id: `<gtd-chain-${n}@example.com>`, uid: n, is_read: true }));
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const requested = [];
+  api.bulkArchive = async () => ({ archived: [] });
+  api.getGtdSections = async () => ({ sections: { todo: { threads: rows } } });
+  t.after(async () => {
+    release();
+    await React.act(async () => { flushUndoables(); await new Promise(r => setTimeout(r, 0)); });
+    Object.assign(api, { getMessage, bulkArchive, getGtdSections });
+    if (root) await React.act(async () => root.unmount());
+    root = null; ROUTES = {};
+    useStore.setState({ layout: original.layout, selectedMessageId: null, activeGtdTab: null, gtdSections: null, enabledPlugins: original.enabledPlugins, markReadBehavior: original.markReadBehavior, afterRemove: original.afterRemove, notifications: [] });
+  });
+  useStore.setState({ layout: 'superhuman', selectedMessageId: null, afterRemove: 'next', notifications: [], markReadBehavior: 'manual' });
+  await mount({ rows: [MESSAGE], threadedView: false, accounts: [{ ...ACCOUNT, gtd_enabled: true }], pane: true });
+  for (const row of rows) ROUTES[`/mail/messages/${row.id}`] = [200, row];
+  await React.act(async () => useStore.setState({ enabledPlugins: ['gtd'], activeGtdTab: 'todo', gtdSections: { todo: { threads: rows } } }));
+  await React.act(async () => { container.querySelector('[data-gtd-rowid="gtd-chain-2"]').click(); await new Promise(r => setTimeout(r, 10)); });
+  api.getMessage = async id => { requested.push(id); await gate; return rows.find(row => row.id === id); };
+  await React.act(async () => shortcutBus.emit('readerArchive'));
+  assert.equal(useStore.getState().selectedMessageId, null);
+  await React.act(async () => { shortcutBus.emit('nextMessage'); shortcutBus.emit('nextMessage'); shortcutBus.emit('prevMessage'); });
+  assert.deepEqual(requested, [rows[2].id, rows[3].id, rows[0].id, rows[3].id]);
+  await React.act(async () => { release(); await new Promise(r => setTimeout(r, 10)); });
+  assert.equal(useStore.getState().selectedMessageId, rows[3].id);
+});
+
 test('GTD reader archive advances and respects changed folder or reader', async (t) => {
   const { api } = await import('../utils/api.js');
   const { flushUndoables } = await import('../utils/undoableAction.js');

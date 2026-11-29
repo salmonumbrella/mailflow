@@ -2211,22 +2211,25 @@ function MailboxList() {
     const moveReader = (direction) => {
       const { rail, showGtdTab, selectedMid, selectedAcct, navigationScope } = cursorContextRef.current;
       const { selectedMessageId, threadMessages } = getState();
-      if (!rail || !selectedMessageId) return false;
       const rows = cursorRowsRef.current;
-      const pending = showGtdTab ? pendingGtdNavigationRef.current : null;
-      const pendingIndex = pending?.scope === navigationScope ? rows.findIndex(row => row.id === pending.rowId) : -1;
+      const candidate = showGtdTab ? pendingGtdNavigationRef.current : null;
+      const pending = candidate?.scope === navigationScope && (selectedMessageId === candidate.origin
+        || (!selectedMessageId && candidate.allowCleared)
+        || (!candidate.allowCleared && selectedMessageId === candidate.rowId)) ? candidate : null;
+      const pendingIndex = pending ? rows.findIndex(row => row.id === pending.rowId) : -1;
+      if (!rail || (!selectedMessageId && (pendingIndex < 0 || !pending.allowCleared))) return false;
       const index = pendingIndex >= 0 ? pendingIndex : rows.findIndex(row => isSelectedRow(row, selectedMessageId, selectedMid, selectedAcct)
         || threadMessages?.[row.thread_id]?.some(message => message.id === selectedMessageId));
       // A reader opened outside this collection has no safe adjacent row.
       if (index < 0 || !rows.length) return true;
       const row = rows[(index + direction + rows.length) % rows.length];
       if (showGtdTab && gtdOpenerRef.current) {
-        openGtdNavigation(row, { origin: pending?.origin ?? selectedMessageId });
+        openGtdNavigation(row, { origin: selectedMessageId ?? pending?.origin, allowCleared: pending?.allowCleared });
       } else if (!showGtdTab) rowOpenerRef.current?.(row);
       return true;
     };
     const onNext = () => {
-      if (moveCursor(1) || moveReader(1)) return;
+      if (moveReader(1) || moveCursor(1)) return;
       const { messages, searchResults, searchQuery, selectedMessageId } = getState();
       const pool = searchQuery.trim() ? searchResults : messages;
       if (!pool.length) return;
@@ -2237,7 +2240,7 @@ function MailboxList() {
     };
 
     const onPrev = () => {
-      if (moveCursor(-1) || moveReader(-1)) return;
+      if (moveReader(-1) || moveCursor(-1)) return;
       const { messages, searchResults, searchQuery, selectedMessageId } = getState();
       const pool = searchQuery.trim() ? searchResults : messages;
       if (!pool.length) return;
