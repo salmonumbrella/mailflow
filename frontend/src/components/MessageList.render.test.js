@@ -90,6 +90,7 @@ const { shortcutBus } = await import('../utils/shortcutBus.js');
 const { resolveConversationSelection } = await import('../utils/conversation.js');
 const { openAdjacentRow } = await import('../utils/listSelection.js');
 const MessageList = (await import('./MessageList.jsx')).default;
+const { LAYOUTS } = await import('../layouts.js');
 
 const ACCOUNT = { id: 'acct-1', email_address: 'a@example.com', name: 'A', color: '#6366f1', include_in_unified_inbox: true };
 const MESSAGE = {
@@ -1724,4 +1725,37 @@ describe('MessageList: a resync waits for the list to reload', () => {
     await refreshListAndWait(window).then(() => { done = true; });
     assert.equal(done, true);
   });
+});
+
+
+test('inline rows opt in only on desktop and retain native row interactions', async () => {
+  LAYOUTS.testInline = { ...LAYOUTS.list, inlineRows: true };
+  const originalWidth = window.innerWidth;
+  try {
+    for (const [row, threadedView] of [[MESSAGE, false], [THREAD, true]]) {
+      useStore.setState({ layout: 'testInline' });
+      await mount({ rows: [row], threadedView });
+      const draggable = draggableIn(row.id);
+      assert.ok(draggable.closest('.mail-inline-rows'));
+      for (const part of ['sender', 'subject', 'snippet', 'date']) {
+        assert.ok(draggable.querySelector(`.mail-row-${part}`), part);
+      }
+      assert.equal(draggable.draggable, true);
+      await React.act(async () => {
+        draggable.dispatchEvent(new window.MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      });
+      assert.ok(container.querySelector('[title="messageList.markReadSelected"]'), 'modifier click opens the selection toolbar');
+    }
+    window.innerWidth = 500;
+    useStore.setState({ layout: 'testInline' });
+    await mount({ rows: [MESSAGE], threadedView: false });
+    assert.equal(container.querySelector('.mail-inline-rows'), null);
+    assert.equal(draggableIn(MESSAGE.id).draggable, false);
+  } finally {
+    window.innerWidth = originalWidth;
+    if (root) await React.act(async () => root.unmount());
+    root = null;
+    useStore.setState({ layout: 'comfortable' });
+    delete LAYOUTS.testInline;
+  }
 });
