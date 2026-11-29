@@ -92,7 +92,7 @@ export default function CommandPalette({ open, onClose, labelPickerMessage = nul
   if (!labelPickerMessage && !isMobile && LAYOUTS[layout]?.rail) {
     const commands = selectedMessageId ? [
       ['readerArchive', 'message.archive'], ['readerSnooze', 'contextMenu.snooze.label'],
-      ['reply', 'message.reply'], ['replyAll', 'message.replyAll'],
+      ['readerReply', 'message.reply'], ['readerReplyAll', 'message.replyAll'],
     ] : [];
     if (notifications.some(n => typeof n.onUndo === 'function')) commands.push(['undoAction', 'common.undo']);
     actions.unshift(...commands.map(([id, key]) => ({ id, label: t(key), icon: <span style={{ width: 15 }} />, run: () => shortcutBus.emit(id) })));

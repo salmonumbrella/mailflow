@@ -147,6 +147,20 @@ test('Superhuman cursor moves without opening or reading and opens the highlight
   useStore.setState({ layout: 'comfortable', selectedMessageId: null });
 });
 
+test('Superhuman cursor follows a pointer-selected reader after returning to the list', async () => {
+  const rows = [MESSAGE, { ...MESSAGE, id: 'msg-pointer-2', uid: 2, message_id: '<pointer@example.com>' }];
+  useStore.setState({ layout: 'superhuman', selectedMessageId: null, lastViewedMessageId: null });
+  await mount({ rows, threadedView: false });
+  await React.act(async () => shortcutBus.emit('nextMessage'));
+  await React.act(async () => useStore.getState().setSelectedMessage(rows[1].id));
+  await React.act(async () => useStore.getState().setSelectedMessage(null));
+  await React.act(async () => shortcutBus.emit('openMessage'));
+  assert.equal(useStore.getState().selectedMessageId, rows[1].id);
+  await React.act(async () => root.unmount());
+  root = null;
+  useStore.setState({ layout: 'comfortable', selectedMessageId: null });
+});
+
 describe('MessageList — drag source (#130)', () => {
   test('an ordinary message row is draggable', async () => {
     await mount({ rows: [MESSAGE], threadedView: false });

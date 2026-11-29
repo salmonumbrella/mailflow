@@ -663,8 +663,11 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
   // Registered once ([] deps); live state is accessed through paneActionsRef.
   useEffect(() => {
     const active = () => canHandlePaneShortcut(windowMessageId, useStore.getState());
-    const onReaderArchive = () => { if (active()) paneActionsRef.current.archive(); };
-    const onReaderSnooze = () => { if (active()) paneActionsRef.current.snooze(); };
+    const mainReader = () => windowMessageId == null && active();
+    const onReaderArchive = () => { if (mainReader()) paneActionsRef.current.archive(); };
+    const onReaderSnooze = () => { if (mainReader()) paneActionsRef.current.snooze(); };
+    const onReaderReply = () => { if (mainReader()) paneActionsRef.current.reply(); };
+    const onReaderReplyAll = () => { if (mainReader()) paneActionsRef.current.replyAll(); };
     const onReply        = () => { if (active()) paneActionsRef.current.reply(); };
     const onReplyAll     = () => { if (active()) paneActionsRef.current.replyAll(); };
     const onToggleStar   = () => { if (active()) paneActionsRef.current.toggleStar(); };
@@ -679,6 +682,8 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
 
     shortcutBus.on('readerArchive', onReaderArchive);
     shortcutBus.on('readerSnooze', onReaderSnooze);
+    shortcutBus.on('readerReply', onReaderReply);
+    shortcutBus.on('readerReplyAll', onReaderReplyAll);
     shortcutBus.on('reply',         onReply);
     shortcutBus.on('replyAll',      onReplyAll);
     shortcutBus.on('toggleStar',    onToggleStar);
@@ -690,6 +695,8 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
     return () => {
       shortcutBus.off('readerArchive', onReaderArchive);
       shortcutBus.off('readerSnooze', onReaderSnooze);
+      shortcutBus.off('readerReply', onReaderReply);
+      shortcutBus.off('readerReplyAll', onReaderReplyAll);
       shortcutBus.off('reply',         onReply);
       shortcutBus.off('replyAll',      onReplyAll);
       shortcutBus.off('toggleStar',    onToggleStar);

@@ -410,6 +410,22 @@ describe('conversation pane', () => {
     assert.equal(body().style.background, '');
   });
 
+  test('contextual reply commands target the selected conversation card', async () => {
+    const original = useStore.getState();
+    const replies = [];
+    try {
+      await React.act(async () => {
+        useStore.setState({ selectedMessageId: 'm3', openCompose: data => { replies.push(data); return true; } });
+        root.render(React.createElement(ConversationPane, { key: 'palette-reply', threadId: '<1@x>', folder: 'INBOX', selectedMessageId: 'm3' }));
+        await new Promise(r => setTimeout(r, 50));
+      });
+      await React.act(async () => { shortcutBus.emit('readerReply'); shortcutBus.emit('readerReplyAll'); });
+      assert.deepEqual(replies.map(reply => [reply.inReplyTo, reply.isReplyAll]), [['<3@x>', false], ['<3@x>', true]]);
+    } finally {
+      await React.act(async () => useStore.setState({ selectedMessageId: original.selectedMessageId, openCompose: original.openCompose }));
+    }
+  });
+
   test('selected conversation card handles image and unsubscribe shortcuts', async (t) => {
     blockImages = true;
     THREAD[2].list_unsubscribe = '<https://example.invalid/unsubscribe>';

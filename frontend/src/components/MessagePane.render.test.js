@@ -106,6 +106,38 @@ test('reader snooze command targets the open message and opens its picker', asyn
   await React.act(async () => useStore.setState({ layout: 'comfortable' }));
 });
 
+test('contextual reader commands ignore a simultaneously open detached reader', async () => {
+  const original = useStore.getState();
+  const detachedContainer = document.body.appendChild(document.createElement('div'));
+  const detached = createRoot(detachedContainer);
+  const replies = [];
+  try {
+    await React.act(async () => {
+      useStore.setState({ layout: 'superhuman', messages: [MSG_A, MSG_B], selectedMessageId: MSG_A.id,
+        messageWindows: [{ winId: 'fixture', messageId: MSG_B.id, z: 1 }],
+        openCompose: data => { replies.push(data); return true; } });
+      root.render(React.createElement(MessagePane));
+      detached.render(React.createElement(MessagePane, { windowMessageId: MSG_B.id }));
+    });
+    await React.act(async () => shortcutBus.emit('readerSnooze'));
+    assert.ok(document.getElementById('root').textContent.includes('contextMenu.snooze.tomorrowMorning'));
+    assert.ok(!detachedContainer.textContent.includes('contextMenu.snooze.tomorrowMorning'));
+    await React.act(async () => shortcutBus.emit('readerReply'));
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0].subject, 'Re: First');
+    await React.act(async () => shortcutBus.emit('readerReplyAll'));
+    assert.equal(replies.length, 2);
+    assert.equal(replies[1].subject, 'Re: First');
+    await React.act(async () => shortcutBus.emit('readerArchive'));
+    assert.deepEqual(useStore.getState().messages.map(m => m.id), [MSG_B.id]);
+  } finally {
+    await React.act(async () => { detached.unmount(); useStore.setState({ layout: original.layout,
+      messages: original.messages, selectedMessageId: original.selectedMessageId,
+      messageWindows: original.messageWindows, openCompose: original.openCompose }); });
+    detachedContainer.remove();
+  }
+});
+
 describe('MessagePane renders', () => {
   test('mounts with a message selected without throwing', async () => {
     useStore.getState().setSelectedMessage('a1');

@@ -352,7 +352,7 @@ function MailboxList() {
   // folder listing. Same visibility envelope as the tab strip (INBOX, no search).
   const showGtdTab = gtdActive && !!activeGtdTab && selectedFolder === 'INBOX' && !searchQuery.trim();
   useEffect(() => { setCursorId(null); cursorRef.current = null; },
-    [selectedAccountId, selectedFolder, activeCategory, unreadOnly, searchQuery, activeGtdTab, layout]);
+    [selectedAccountId, selectedFolder, activeCategory, unreadOnly, searchQuery, activeGtdTab, layout, selectedMessageId]);
   const sortable = isSortableList({ accountId: selectedAccountId, folder: selectedFolder, searchQuery, gtdTab: showGtdTab });
   // Unread badge per GTD tab, from the shared sections store (Waiting merged).
   const gtdTabUnread = (() => {
@@ -2199,7 +2199,7 @@ function MailboxList() {
       const context = cursorContextRef.current;
       if (context.rail && !getState().selectedMessageId) {
         if (context.searchFocused) return;
-        const row = cursorRowsRef.current.find(item => item.id === cursorRef.current) || cursorRowsRef.current[0];
+        const row = cursorRowsRef.current.find(item => item.id === (cursorRef.current ?? context.lastViewedMessageId)) || cursorRowsRef.current[0];
         if (row) {
           if (context.showGtdTab) gtdOpenerRef.current?.(row);
           else openListedRow(row);
