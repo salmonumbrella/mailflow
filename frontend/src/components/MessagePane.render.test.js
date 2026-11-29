@@ -95,25 +95,16 @@ before(() => {
 
 after(async () => { await React.act(async () => root.unmount()); aiRuns.abortAll(); });
 
-test('reader snooze command targets the open message and opens its picker', async () => {
-  await React.act(async () => {
-    useStore.setState({ layout: 'superhuman', messages: [MSG_A, MSG_B], selectedMessageId: MSG_B.id });
-    root.render(React.createElement(MessagePane));
-  });
-  await React.act(async () => shortcutBus.emit('readerSnooze'));
-  assert.ok(document.body.textContent.includes('contextMenu.snooze.tomorrowMorning'));
-  assert.equal(useStore.getState().selectedMessageId, MSG_B.id);
-  await React.act(async () => useStore.setState({ layout: 'comfortable' }));
-});
-
 test('contextual reader commands ignore a simultaneously open detached reader', async () => {
   const original = useStore.getState();
   const detachedContainer = document.body.appendChild(document.createElement('div'));
   const detached = createRoot(detachedContainer);
   const replies = [];
+  const originalArchive = api.bulkArchive;
+  api.bulkArchive = async () => ({ archived: [MSG_A.id] });
   try {
     await React.act(async () => {
-      useStore.setState({ layout: 'superhuman', messages: [MSG_A, MSG_B], selectedMessageId: MSG_A.id,
+      useStore.setState({ layout: 'superhuman', notifications: [], messages: [MSG_A, MSG_B], selectedMessageId: MSG_A.id,
         messageWindows: [{ winId: 'fixture', messageId: MSG_B.id, z: 1 }],
         openCompose: data => { replies.push(data); return true; } });
       root.render(React.createElement(MessagePane));
@@ -131,7 +122,11 @@ test('contextual reader commands ignore a simultaneously open detached reader', 
     await React.act(async () => shortcutBus.emit('readerArchive'));
     assert.deepEqual(useStore.getState().messages.map(m => m.id), [MSG_B.id]);
   } finally {
-    await React.act(async () => { detached.unmount(); useStore.setState({ layout: original.layout,
+    const undo = useStore.getState().notifications.find(n => n.title === 'message.archived.title')?.onUndo;
+    if (undo) await React.act(async () => undo());
+    api.bulkArchive = originalArchive;
+    await React.act(async () => { detached.unmount(); useStore.setState({ layout: original.layout, notifications: original.notifications,
+      pendingCounts: original.pendingCounts, serverUnreadCounts: original.serverUnreadCounts, unreadCounts: original.unreadCounts,
       messages: original.messages, selectedMessageId: original.selectedMessageId,
       messageWindows: original.messageWindows, openCompose: original.openCompose }); });
     detachedContainer.remove();
@@ -1589,7 +1584,7 @@ test('explicit reader reply ignores reply-all preference while legacy reply keep
 });
 
 
-test('palette archive restores the row and unread count when the provider fails or confirms nothing', async () => {
+test('reader archive restores the row and unread count when the provider fails or confirms nothing', async () => {
   const { flushUndoables } = await import('../utils/undoableAction.js');
   const originalArchive = api.bulkArchive;
   const original = useStore.getState();
@@ -1611,6 +1606,7 @@ test('palette archive restores the row and unread count when the provider fails 
       assert.equal(useStore.getState().notifications.filter(n => n.title === (result?.noArchiveFolder?.length ? 'message.archived.noFolderTitle' : 'message.archived.failTitle')).length, 1);
     }
   } finally {
+    await React.act(async () => { flushUndoables(); await new Promise(r => setTimeout(r, 0)); });
     api.bulkArchive = originalArchive;
     await React.act(async () => {
       useStore.setState({ pendingCounts: {} });

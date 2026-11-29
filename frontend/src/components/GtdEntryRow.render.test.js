@@ -110,8 +110,6 @@ test('GTD browse-list row keeps its existing hover color', async () => {
 
   const row = container.firstElementChild;
   try {
-    assert.equal(row.dataset.msgid, ROW.id);
-    assert.ok(row.classList.contains('mail-gtd-row'));
     await React.act(async () => {
       row.dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
     });

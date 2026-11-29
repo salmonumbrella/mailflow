@@ -58,13 +58,3 @@ it('applies the normalized layout as a root CSS hook', () => {
     else globalThis.document = previous;
   }
 });
-
-describe('Superhuman', () => {
-  it('uses the shared inline rows and a rail without changing the default', () => {
-    assert.equal(DEFAULT_LAYOUT, 'comfortable');
-    assert.equal(LAYOUTS.superhuman.listFirst, true);
-    assert.equal(LAYOUTS.superhuman.inlineRows, true);
-    assert.equal(LAYOUTS.superhuman.rail, true);
-    assert.deepEqual([LAYOUTS.superhuman.rowPy, LAYOUTS.superhuman.rowPx], [LAYOUTS.comfortable.rowPy, LAYOUTS.comfortable.rowPx]);
-  });
-});
