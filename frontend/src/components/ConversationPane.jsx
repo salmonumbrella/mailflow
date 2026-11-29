@@ -13,7 +13,7 @@ import {
   newestConversationMessage,
 } from '../utils/conversation.js';
 import { archiveThread, deleteThread, spamThread, moveThread, snoozeThread, inAccount, otherAccountsDraft } from '../utils/threadActions.js';
-import { advanceSelectionAfterRemoval, adjacentRow, openAdjacentRow } from '../utils/listSelection.js';
+import { advanceSelectionAfterRemoval, adjacentRow, openAdjacentRow, displayedRows } from '../utils/listSelection.js';
 import { useSwipeBack } from '../hooks/useSwipeBack.js';
 import SwipePager from './SwipePager.jsx';
 import { buildPrintDocument, openPrintWindow, printInWindow } from '../utils/printMessage.js';
@@ -109,8 +109,6 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
         setMessages(ordered);
         setLoadedConversation(conversationIdentity);
         setOpenedOnNewest(newestConversationMessage(inAccount(ordered, accountId))?.id ?? null);
-        // A picker opened on the previous conversation's cards while this one loaded (below).
-        setPicker(null);
         // Opens on the newest message, the way every threaded client does: the reader
         // almost always wants the latest reply, and expanding everything would render a
         // document per message. The newest of accountId's copies, since opening a card marks it
@@ -159,7 +157,7 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
   // otherwise apply its pick to a conversation it was not opened on. The previous
   // conversation's cards and buttons stay on screen until the next one lands, so a picker can
   // still be opened on them after this runs; the fetch above closes that one when it lands.
-  useEffect(() => { setPicker(null); }, [threadId, accountId]);
+  useEffect(() => { setPicker(null); }, [conversationIdentity]);
 
   // Opening a message from the list opens it here too. Picking a different message in the
   // same thread leaves threadId untouched, so the pane used to re-render with identical
@@ -236,8 +234,7 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
       // row, the other account's included, still moves on from the row, which stays listed: the pane
       // has always moved on after deleting a draft.
       beforeRemove: () => {
-        const { messages: listed, searchResults, searchQuery } = useStore.getState();
-        const row = (searchQuery.trim() ? searchResults : listed)
+        const row = displayedRows()
           .find(m => (m.thread_id || m.id) === threadId && (!accountId || m.account_id === accountId));
         if (row) advanceSelectionAfterRemoval(row.id, true);
         else setSelectedMessage(null);

@@ -1584,9 +1584,9 @@ function MailboxList() {
     }
     return results;
   })();
-  const cursorRows = useMemo(() => rail && showGtdTab
+  const cursorRows = useMemo(() => showGtdTab
     ? (buildGtdDisplaySections(gtdSections).find(section => section.key === activeGtdTab)?.threads || [])
-    : displayMessages, [rail, showGtdTab, gtdSections, activeGtdTab, displayMessages]);
+    : displayMessages, [showGtdTab, gtdSections, activeGtdTab, displayMessages]);
   const lastViewedRowId = useMemo(() => {
     if (!rail || !lastViewedMessageId) return null;
     if (cursorRows.some(row => row.id === lastViewedMessageId)) return lastViewedMessageId;
@@ -2215,7 +2215,7 @@ function MailboxList() {
             && scope === intent.storeScope && state.selectedMessageId === intent.origin;
         };
         Promise.resolve(gtdOpenerRef.current(row, { canCommit })).then(clearIntent, clearIntent);
-      } else if (!showGtdTab) pointerOpenerRef.current?.(row);
+      } else if (!showGtdTab) rowOpenerRef.current?.(row);
       return true;
     };
     const onNext = () => {
@@ -2433,7 +2433,7 @@ function MailboxList() {
   useEffect(() => {
     const targetId = selectedMessageId || (rail ? cursorId : null);
     if (!targetId || !listRef.current) return;
-    const row = listRef.current.querySelector(`[data-msgid="${targetId}"]`);
+    const row = listRef.current.querySelector(`[data-msgid="${targetId}"], [data-gtd-rowid="${targetId}"]`);
     row?.scrollIntoView({ block: 'nearest' });
   }, [selectedMessageId, cursorId, rail]);
 
@@ -2855,7 +2855,10 @@ function MailboxList() {
     if (isDraftsFolder) { selectListedMessage(useStore, row.id); return; }
     handleSelect(row);
   };
-  useEffect(() => registerRowOpener(row => rowOpenerRef.current?.(row)), []);
+  useEffect(() => registerRowOpener(row => rowOpenerRef.current?.(row), () => {
+    if (!cursorContextRef.current.showGtdTab) return null;
+    return { rows: cursorRowsRef.current, open: row => gtdOpenerRef.current?.(row) };
+  }), []);
 
   // Mark a message read when it is opened, honoring the manual/delay/instant setting.
   // Shared by the main-pane selection (handleSelect) and the detached-window open
@@ -5315,7 +5318,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
       {/* Foreground row content */}
       <div
         ref={isMobile ? contentRef : undefined}
-        className={isMobile ? 'message-row-content no-callout' : 'message-row-content'}
+        className={isMobile ? 'no-callout' : undefined}
         draggable={!isMobile}
         onDragStart={!isMobile ? (e) => onDragStart(e, message) : undefined}
         onClick={handleClick}

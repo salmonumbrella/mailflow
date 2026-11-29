@@ -774,9 +774,6 @@ body, #root {
 .mail-inline-rows .mail-row-snippet { flex: 1; min-width: 0; margin: 0 !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mail-inline-rows .mail-row-date { order: 1; margin-left: auto !important; }
 
-/* Superhuman density applies only to desktop rows. */
-@media (min-width: 768px) {
-  [data-mailflow-layout="superhuman"] .message-row-content {
-    --layout-row-py: 6px;
-  }
+[data-mailflow-layout="superhuman"] .mail-inline-rows {
+  --layout-row-py: 6px;
 }

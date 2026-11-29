@@ -1028,21 +1028,34 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
 
   const handleArchive = () => {
     const archived = message;
-    advanceSelectionAfterRemoval(archived.id);
+    const state = useStore.getState();
+    const listed = (state.searchQuery.trim() ? state.searchResults : state.messages).find(row => row.id === archived.id);
+    if (!windowMode) advanceSelectionAfterRemoval(archived.id);
     removeMessage(archived.id);
     closeWindowIfWindowed();
     const unreadDelta = inboxShare(archived, archived.is_read ? 0 : 1);
     if (unreadDelta > 0) decrementUnread(archived.account_id, unreadDelta, { undoable: true });
+    const restore = () => {
+      if (listed) useStore.getState().restoreMessages([listed]);
+      if (unreadDelta > 0) incrementUnread(archived.account_id, unreadDelta);
+    };
     let undone = false;
     const timer = holdUndoable(async () => {
       if (undone) return;
       try {
         const result = await api.bulkArchive([archived.id]);
+        if (!result?.archived?.includes(archived.id)) {
+          restore();
+          if (!result?.noArchiveFolder?.length) {
+            addNotification({ title: t('message.archived.failTitle'), body: t('message.archived.failBody') });
+          }
+        }
         if (result.noArchiveFolder?.length) {
           addNotification({ title: t('message.archived.noFolderTitle'), body: t('message.archived.noFolderBody') });
         }
       } catch (err) {
         console.error('Archive failed:', err);
+        restore();
         addNotification({ title: t('message.archived.failTitle'), body: t('message.archived.failBody') });
       }
     }, UNDO_COMMIT_DELAY_MS);
@@ -1054,8 +1067,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
         if (!releaseUndoable(timer)) return;
         undone = true;
         // Back into the list it left, not into one opened since (#630).
-        useStore.getState().restoreMessages([archived]);
-        if (unreadDelta > 0) incrementUnread(archived.account_id, unreadDelta);
+        restore();
       },
     });
   };

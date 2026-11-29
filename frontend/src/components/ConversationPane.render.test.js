@@ -1225,10 +1225,7 @@ describe('a conversation another account also received', () => {
     }
   });
 
-  test('a picker opened while the next conversation loads closes when that one lands', async () => {
-    // The previous conversation's cards and buttons stay on screen until the next one arrives. A
-    // picker opened on them kept that conversation's copy for its menu (the folders listed, GTD
-    // classify) while its pick went to the conversation that had landed.
+  test('a picker only opens once the selected conversation has loaded', async () => {
     const NEXT = [
       { ...THREAD[0], id: 'x1', message_id: '<20@x>', thread_id: '<20@x>', subject: 'Other' },
       { ...THREAD[2], id: 'x2', message_id: '<21@x>', thread_id: '<20@x>', subject: 'Re: Other' },
@@ -1238,15 +1235,19 @@ describe('a conversation another account also received', () => {
     await open({ rows: [ROW, OTHER] });
     let land;
     held['<20@x>'] = new Promise(resolve => { land = resolve; });
-    await React.act(async () => { useStore.setState({ selectedMessageId: OTHER.id }); });
-    await wait(20);
-    assert.deepEqual(cardIds(), ['b3', 'm1', 'm2', 'm3'], 'the previous conversation is still on screen');
-    await click(button('contextMenu.snooze.label'));
-    assert.ok(textShown('contextMenu.snooze.threeHours'), 'a picker opens on it');
-    await React.act(async () => { land(); delete held['<20@x>']; });
-    await wait(50);
+    try {
+      await React.act(async () => { useStore.setState({ selectedMessageId: OTHER.id }); });
+      await wait(20);
+      assert.deepEqual(cardIds(), ['b3', 'm1', 'm2', 'm3'], 'the previous conversation is still on screen');
+      await click(button('contextMenu.snooze.label'));
+      assert.equal(textShown('contextMenu.snooze.threeHours'), false);
+    } finally {
+      await React.act(async () => { land(); delete held['<20@x>']; });
+      await wait(50);
+    }
     assert.deepEqual(cardIds(), ['x1', 'x2'], 'the next conversation landed');
-    assert.equal(textShown('contextMenu.snooze.threeHours'), false, 'and the picker opened on the previous one is gone');
+    await click(button('contextMenu.snooze.label'));
+    assert.ok(textShown('contextMenu.snooze.threeHours'));
   });
 
   test('a message opened from a notification in another account\'s view acts on its own account\'s copies', async () => {

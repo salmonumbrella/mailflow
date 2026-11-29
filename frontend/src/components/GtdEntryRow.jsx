@@ -74,7 +74,7 @@ export default function GtdEntryRow({
   return (
     <div
       className={variant === 'list' ? 'mail-gtd-row' : undefined}
-      data-msgid={variant === 'list' ? thread.id : undefined}
+      data-gtd-rowid={variant === 'list' ? thread.id : undefined}
       onClick={onClick}
       onContextMenu={onContextMenu}
       style={{

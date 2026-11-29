@@ -1576,3 +1576,26 @@ test('explicit reader reply ignores reply-all preference while legacy reply keep
   assert.deepEqual(replies.map(reply => reply.isReplyAll), [false, true, true]);
   assert.deepEqual(replies[0].cc, []);
 });
+
+
+test('palette archive restores the row and unread count when the provider fails or confirms nothing', async () => {
+  const { flushUndoables } = await import('../utils/undoableAction.js');
+  const originalArchive = api.bulkArchive;
+  const original = useStore.getState();
+  try {
+    for (const result of [new Error('provider failure'), { archived: [], noArchiveFolder: ['acct'] }]) {
+      api.bulkArchive = async () => { if (result instanceof Error) throw result; return result; };
+      const unread = { ...MSG_A, is_read: false };
+      await React.act(async () => {
+        useStore.setState({ layout: 'superhuman', selectedAccountId: 'acct', selectedFolder: 'INBOX', messages: [unread], selectedMessageId: unread.id, afterRemove: 'list', notifications: [] });
+        useStore.getState().setUnreadCounts({ byAccount: { acct: 1 }, snapshots: {} });
+        root.render(React.createElement(MessagePane));
+      });
+      await React.act(async () => shortcutBus.emit('readerArchive'));
+      assert.equal(useStore.getState().messages.length, 0);
+      await React.act(async () => { flushUndoables(); await new Promise(r => setTimeout(r, 0)); });
+      assert.equal(useStore.getState().messages[0]?.id, unread.id);
+      assert.equal(useStore.getState().unreadCounts.byAccount.acct, 1);
+    }
+  } finally { api.bulkArchive = originalArchive; useStore.setState({ layout: original.layout, selectedMessageId: null, notifications: [] }); }
+});
