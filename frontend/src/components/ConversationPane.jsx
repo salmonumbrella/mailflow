@@ -83,6 +83,8 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
   const [openedOnNewest, setOpenedOnNewest] = useState(null);
   // The conversation the cards on screen belong to, set when its fetch lands (the stack's key).
   const [loadedConversation, setLoadedConversation] = useState(null);
+  const conversationIdentity = JSON.stringify([threadId, folder, unified, accountId]);
+  const conversationIsCurrent = loadedConversation === conversationIdentity;
   const [aiStatus, setAiStatus] = useState(null);
 
   useEffect(() => {
@@ -105,7 +107,7 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
         if (cancelled) return;
         const ordered = normalizeConversation(data?.messages || []);
         setMessages(ordered);
-        setLoadedConversation(`${accountId || ''}\n${threadId}`);
+        setLoadedConversation(conversationIdentity);
         setOpenedOnNewest(newestConversationMessage(inAccount(ordered, accountId))?.id ?? null);
         // A picker opened on the previous conversation's cards while this one loaded (below).
         setPicker(null);
@@ -139,7 +141,7 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
   useEffect(() => {
     const seen = listedVersionRef.current;
     listedVersionRef.current = { threadId, version: listedVersion };
-    if (!threadId || seen.threadId !== threadId || !listedVersion || !seen.version || seen.version === listedVersion) return;
+    if (!conversationIsCurrent || !threadId || seen.threadId !== threadId || !listedVersion || !seen.version || seen.version === listedVersion) return;
     let cancelled = false;
     api.getThread(threadId, folder, unified)
       .then(data => {
@@ -151,7 +153,7 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [threadId, folder, unified, accountId, listedVersion]);
+  }, [threadId, folder, unified, accountId, listedVersion, conversationIsCurrent]);
 
   // The pane stays mounted from one conversation to the next, so an open picker would
   // otherwise apply its pick to a conversation it was not opened on. The previous
@@ -209,6 +211,7 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
   });
 
   const runAction = (name, action) => {
+    if (!conversationIsCurrent || error) return;
     const taken = action(messages, {
       t,
       addNotification,
@@ -270,6 +273,7 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
   // accountId on screen there is nothing to open either on. With the other account's draft picked
   // under the row Move takes nothing (moveThread), and the reader is told before picking a folder.
   const openPicker = (event, view) => {
+    if (!conversationIsCurrent || error) return;
     const pickerMessage = newestConversationMessage(inAccount(messages, accountId));
     if (!pickerMessage || (view === 'move' && otherAccountsDraft(messages, selectedMessageId, accountId))) {
       sayNothingTaken(view);
@@ -331,7 +335,7 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
       }}>
         {newestConversationMessage(messages)?.subject || ''}
       </div>
-      {headerMessage && <PluginSlot name="message-header-meta" ctx={headerContext} />}
+      {conversationIsCurrent && headerMessage && <PluginSlot name="message-header-meta" ctx={headerContext} />}
     </div>
   );
 
@@ -375,7 +379,7 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
         <ActionBtn btnRef={snoozeButtonRef} onClick={e => openPicker(e, 'snooze')} label={t('contextMenu.snooze.label')} touch={isMobile} popup expanded={picker?.view === 'snooze'}>
           <SnoozeIcon />
         </ActionBtn>
-        {!hasBackBar && headerMessage && <PluginSlot name="message-header-meta" ctx={headerContext} />}
+        {!hasBackBar && conversationIsCurrent && headerMessage && <PluginSlot name="message-header-meta" ctx={headerContext} />}
         <div style={{ flex: 1 }} />
         <ActionBtn onClick={() => runAction('spam', spamThread)} label={t('contextMenu.markAsSpam')} touch={isMobile}>
           <SpamIcon />
@@ -440,7 +444,7 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
             key={message.id}
             message={message}
             expanded={expanded.has(message.id)}
-            selected={message.id === focusedId}
+            selected={conversationIsCurrent && !error && message.id === focusedId}
             onToggle={toggle}
             onUpdate={updateConversationMessage}
             aiEnabled={aiEnabled}

@@ -1562,3 +1562,17 @@ describe('List first back bar', () => {
     assert.equal(backButton(), undefined);
   });
 });
+
+test('explicit reader reply ignores reply-all preference while legacy reply keeps it', async (t) => {
+  const original = useStore.getState();
+  const replies = [];
+  const message = { ...MSG_A, to_addresses: [{ email: 'other@example.invalid' }] };
+  t.after(async () => { await React.act(async () => useStore.setState({ messages: original.messages, selectedMessageId: original.selectedMessageId, replyDefault: original.replyDefault, openCompose: original.openCompose })); });
+  await React.act(async () => {
+    useStore.setState({ layout: 'superhuman', messages: [message], selectedMessageId: message.id, replyDefault: 'replyAll', openCompose: data => replies.push(data) });
+    root.render(React.createElement(MessagePane));
+  });
+  await React.act(async () => { shortcutBus.emit('readerReply'); shortcutBus.emit('readerReplyAll'); shortcutBus.emit('reply'); });
+  assert.deepEqual(replies.map(reply => reply.isReplyAll), [false, true, true]);
+  assert.deepEqual(replies[0].cc, []);
+});

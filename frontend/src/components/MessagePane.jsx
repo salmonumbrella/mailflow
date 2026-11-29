@@ -646,6 +646,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
       if (rect && message) setContextMenu({ x: rect.left, y: rect.bottom + 4, message, defaultSnoozeView: true });
     },
     reply:      () => handleReply(defaultReplyAll),
+    explicitReply: () => handleReply(false),
     replyAll:   () => handleReply(true),
     toggleStar: handleStarToggle,
     print:      handlePrint,
@@ -667,7 +668,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
     const mainReader = () => windowMessageId == null && active();
     const onReaderArchive = () => { if (mainReader()) paneActionsRef.current.archive(); };
     const onReaderSnooze = () => { if (mainReader()) paneActionsRef.current.snooze(); };
-    const onReaderReply = () => { if (mainReader()) paneActionsRef.current.reply(); };
+    const onReaderReply = () => { if (mainReader()) paneActionsRef.current.explicitReply(); };
     const onReaderReplyAll = () => { if (mainReader()) paneActionsRef.current.replyAll(); };
     const onReply        = () => { if (active()) paneActionsRef.current.reply(); };
     const onReplyAll     = () => { if (active()) paneActionsRef.current.replyAll(); };

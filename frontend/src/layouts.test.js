@@ -65,5 +65,6 @@ describe('Superhuman', () => {
     assert.equal(LAYOUTS.superhuman.listFirst, true);
     assert.equal(LAYOUTS.superhuman.inlineRows, true);
     assert.equal(LAYOUTS.superhuman.rail, true);
+    assert.deepEqual([LAYOUTS.superhuman.rowPy, LAYOUTS.superhuman.rowPx], [LAYOUTS.comfortable.rowPy, LAYOUTS.comfortable.rowPx]);
   });
 });

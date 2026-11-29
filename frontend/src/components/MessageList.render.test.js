@@ -1854,3 +1854,70 @@ test('inline rows opt in only on desktop and retain native row interactions', as
     delete LAYOUTS.testInline;
   }
 });
+
+test('rapid GTD reader navigation keeps each intent while opens are pending', async (t) => {
+  const { api } = await import('../utils/api.js');
+  const original = useStore.getState();
+  const oldGet = api.getMessage;
+  const todo = [1, 2, 3].map(n => ({ ...MESSAGE, id: `rapid-${n}`, message_id: `<rapid-${n}@example.com>`, is_read: true }));
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  t.after(async () => {
+    release(); api.getMessage = oldGet;
+    if (root) await React.act(async () => root.unmount());
+    root = null; ROUTES = {};
+    useStore.setState({ layout: original.layout, selectedMessageId: null, activeGtdTab: null, gtdSections: null, enabledPlugins: original.enabledPlugins });
+  });
+  useStore.setState({ layout: 'superhuman', selectedMessageId: null });
+  await mount({ rows: [MESSAGE], threadedView: false, accounts: [{ ...ACCOUNT, gtd_enabled: true }] });
+  api.getMessage = async id => { await gate; return todo.find(row => row.id === id); };
+  await React.act(async () => useStore.setState({ enabledPlugins: ['gtd'], activeGtdTab: 'todo', gtdSections: { todo: { threads: todo } }, selectedMessageId: todo[0].id }));
+  await React.act(async () => { shortcutBus.emit('nextMessage'); shortcutBus.emit('nextMessage'); });
+  await React.act(async () => { release(); await new Promise(r => setTimeout(r, 10)); });
+  assert.equal(useStore.getState().selectedMessageId, todo[2].id);
+});
+
+test('failed GTD navigation clears the pending destination', async (t) => {
+  const { api } = await import('../utils/api.js');
+  const original = useStore.getState();
+  const oldGet = api.getMessage;
+  const todo = [1, 2, 3].map(n => ({ ...MESSAGE, id: `fail-nav-${n}`, message_id: `<fail-nav-${n}@example.com>`, is_read: true }));
+  const requested = [];
+  t.after(async () => {
+    api.getMessage = oldGet;
+    if (root) await React.act(async () => root.unmount());
+    root = null; ROUTES = {};
+    useStore.setState({ layout: original.layout, selectedMessageId: null, activeGtdTab: null, gtdSections: null, enabledPlugins: original.enabledPlugins });
+  });
+  useStore.setState({ layout: 'superhuman', selectedMessageId: null });
+  await mount({ rows: [MESSAGE], threadedView: false, accounts: [{ ...ACCOUNT, gtd_enabled: true }] });
+  api.getMessage = async id => { requested.push(id); return requested.length === 1 ? null : todo.find(row => row.id === id); };
+  await React.act(async () => useStore.setState({ enabledPlugins: ['gtd'], activeGtdTab: 'todo', gtdSections: { todo: { threads: todo } }, selectedMessageId: todo[0].id }));
+  await React.act(async () => { shortcutBus.emit('nextMessage'); await new Promise(r => setTimeout(r, 10)); });
+  await React.act(async () => { shortcutBus.emit('nextMessage'); await new Promise(r => setTimeout(r, 10)); });
+  assert.deepEqual(requested, [todo[1].id, todo[1].id]);
+  assert.equal(useStore.getState().selectedMessageId, todo[1].id);
+});
+
+test('pending GTD navigation cannot select into a changed folder', async (t) => {
+  const { api } = await import('../utils/api.js');
+  const original = useStore.getState();
+  const oldGet = api.getMessage;
+  const todo = [1, 2].map(n => ({ ...MESSAGE, id: `scope-nav-${n}`, message_id: `<scope-nav-${n}@example.com>`, is_read: true }));
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  t.after(async () => {
+    release(); api.getMessage = oldGet;
+    if (root) await React.act(async () => root.unmount());
+    root = null; ROUTES = {};
+    useStore.setState({ layout: original.layout, selectedMessageId: null, activeGtdTab: null, gtdSections: null, enabledPlugins: original.enabledPlugins });
+  });
+  useStore.setState({ layout: 'superhuman', selectedMessageId: null });
+  await mount({ rows: [MESSAGE], threadedView: false, accounts: [{ ...ACCOUNT, gtd_enabled: true }] });
+  api.getMessage = async id => { await gate; return todo.find(row => row.id === id); };
+  await React.act(async () => useStore.setState({ enabledPlugins: ['gtd'], activeGtdTab: 'todo', gtdSections: { todo: { threads: todo } }, selectedMessageId: todo[0].id }));
+  await React.act(async () => shortcutBus.emit('nextMessage'));
+  await React.act(async () => useStore.setState({ selectedFolder: 'Archive', selectedMessageId: null }));
+  await React.act(async () => { release(); await new Promise(r => setTimeout(r, 10)); });
+  assert.equal(useStore.getState().selectedMessageId, null);
+});

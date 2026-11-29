@@ -1505,3 +1505,49 @@ test('GTD conversation header uses the displayed account on desktop and mobile',
     root = createRoot(document.getElementById('root'));
   }); }
 });
+
+test('reader archive ignores stale cards while a different scope loads or fails', async (t) => {
+  const original = useStore.getState();
+  const oldGetThread = api.getThread;
+  let rejectNext;
+  let calls = [];
+  api.getThread = (id, folder, unified) => {
+    calls.push([id, folder, unified]);
+    if (id === 'thread-b') return new Promise((_, reject) => { rejectNext = reject; });
+    return Promise.resolve({ messages: THREAD });
+  };
+  t.after(async () => { api.getThread = oldGetThread; await React.act(async () => useStore.setState({ messages: original.messages, selectedMessageId: original.selectedMessageId, notifications: original.notifications })); });
+  await React.act(async () => {
+    useStore.setState({ messages: THREAD, selectedMessageId: 'm3' });
+    root.render(React.createElement(ConversationPane, { key: 'scope-guard', threadId: 'thread-a', folder: 'INBOX', accountId: 'acct', selectedMessageId: 'm3' }));
+  });
+  await React.act(async () => { root.render(React.createElement(ConversationPane, { key: 'scope-guard', threadId: 'thread-b', folder: 'Archive', accountId: 'acct', selectedMessageId: 'm3' })); });
+  await React.act(async () => shortcutBus.emit('readerArchive'));
+  assert.deepEqual(useStore.getState().messages.map(m => m.id), THREAD.map(m => m.id));
+  await React.act(async () => { rejectNext(new Error('fixture failure')); });
+  await React.act(async () => shortcutBus.emit('readerArchive'));
+  assert.deepEqual(useStore.getState().messages.map(m => m.id), THREAD.map(m => m.id));
+  assert.deepEqual(calls, [['thread-a', 'INBOX', false], ['thread-b', 'Archive', false]]);
+});
+
+test('conversation commands are guarded across folder, unified and account changes', async (t) => {
+  const original = useStore.getState();
+  const oldGetThread = api.getThread;
+  const replies = [];
+  let releases = [];
+  api.getThread = () => new Promise(resolve => releases.push(resolve));
+  t.after(async () => { api.getThread = oldGetThread; releases.forEach(resolve => resolve({ messages: THREAD })); await React.act(async () => useStore.setState({ messages: original.messages, selectedMessageId: original.selectedMessageId, openCompose: original.openCompose })); });
+  const initial = { threadId: 'scope-thread', folder: 'INBOX', accountId: 'acct', unified: false, selectedMessageId: 'm3' };
+  for (const [index, change] of [{ folder: 'Archive' }, { unified: true }, { accountId: 'other' }].entries()) {
+    await React.act(async () => {
+      useStore.setState({ messages: THREAD, selectedMessageId: 'm3', openCompose: data => replies.push(data) });
+      root.render(React.createElement(ConversationPane, { ...initial, key: `scope-${index}` }));
+    });
+    await React.act(async () => { releases.at(-1)({ messages: THREAD }); });
+    await React.act(async () => root.render(React.createElement(ConversationPane, { ...initial, ...change, key: `scope-${index}` })));
+    await React.act(async () => { shortcutBus.emit('readerArchive'); shortcutBus.emit('readerSnooze'); shortcutBus.emit('readerReply'); shortcutBus.emit('readerReplyAll'); });
+    assert.deepEqual(useStore.getState().messages.map(m => m.id), THREAD.map(m => m.id));
+    assert.deepEqual(replies, []);
+    assert.ok(!document.body.textContent.includes('contextMenu.snooze.tomorrowMorning'));
+  }
+});

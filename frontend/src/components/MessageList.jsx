@@ -238,6 +238,7 @@ function MailboxList() {
   const rail = !isMobile && Boolean(currentLayout.rail);
   const [cursorId, setCursorId] = useState(null);
   const cursorRef = useRef(null);
+  const pendingGtdNavigationRef = useRef(null);
   const gtdOpenerRef = useRef(null);
   const pointerOpenerRef = useRef(null);
   const isColumn = currentLayout.direction === 'column';
@@ -1596,7 +1597,13 @@ function MailboxList() {
   const cursorRowsRef = useRef([]);
   cursorRowsRef.current = cursorRows;
   const cursorContextRef = useRef({});
-  cursorContextRef.current = { rail, showGtdTab, searchFocused, lastViewedMessageId: lastViewedRowId, selectedMid, selectedAcct };
+  const navigationScope = JSON.stringify([selectedAccountId, selectedFolder, activeCategory, unreadOnly, searchQuery, activeGtdTab, layout]);
+  cursorContextRef.current = { rail, showGtdTab, searchFocused, lastViewedMessageId: lastViewedRowId, selectedMid, selectedAcct, navigationScope };
+  const pendingNavigation = pendingGtdNavigationRef.current;
+  if (pendingNavigation && (pendingNavigation.scope !== navigationScope || !showGtdTab || !selectedMessageId
+    || (selectedMessageId !== pendingNavigation.origin && selectedMessageId !== pendingNavigation.rowId))) {
+    pendingGtdNavigationRef.current = null;
+  }
   useEffect(() => {
     if (cursorRef.current != null && !cursorRows.some(row => row.id === cursorRef.current)) {
       cursorRef.current = null;
@@ -2182,17 +2189,33 @@ function MailboxList() {
       return true;
     };
     const moveReader = (direction) => {
-      const { rail, showGtdTab, selectedMid, selectedAcct } = cursorContextRef.current;
+      const { rail, showGtdTab, selectedMid, selectedAcct, navigationScope } = cursorContextRef.current;
       const { selectedMessageId, threadMessages } = getState();
       if (!rail || !selectedMessageId) return false;
       const rows = cursorRowsRef.current;
-      const index = rows.findIndex(row => isSelectedRow(row, selectedMessageId, selectedMid, selectedAcct)
+      const pending = showGtdTab ? pendingGtdNavigationRef.current : null;
+      const pendingIndex = pending?.scope === navigationScope ? rows.findIndex(row => row.id === pending.rowId) : -1;
+      const index = pendingIndex >= 0 ? pendingIndex : rows.findIndex(row => isSelectedRow(row, selectedMessageId, selectedMid, selectedAcct)
         || threadMessages?.[row.thread_id]?.some(message => message.id === selectedMessageId));
       // A reader opened outside this collection has no safe adjacent row.
       if (index < 0 || !rows.length) return true;
       const row = rows[(index + direction + rows.length) % rows.length];
-      if (showGtdTab) gtdOpenerRef.current?.(row);
-      else pointerOpenerRef.current?.(row);
+      if (showGtdTab && gtdOpenerRef.current) {
+        const state = getState();
+        const intent = { rowId: row.id, origin: pending?.origin ?? selectedMessageId, scope: navigationScope,
+          storeScope: JSON.stringify([state.selectedAccountId, state.selectedFolder, state.searchQuery, state.activeGtdTab, state.layout]) };
+        pendingGtdNavigationRef.current = intent;
+        const clearIntent = () => {
+          if (pendingGtdNavigationRef.current === intent) pendingGtdNavigationRef.current = null;
+        };
+        const canCommit = () => {
+          const state = getState();
+          const scope = JSON.stringify([state.selectedAccountId, state.selectedFolder, state.searchQuery, state.activeGtdTab, state.layout]);
+          return pendingGtdNavigationRef.current === intent && cursorContextRef.current.navigationScope === intent.scope
+            && scope === intent.storeScope && state.selectedMessageId === intent.origin;
+        };
+        Promise.resolve(gtdOpenerRef.current(row, { canCommit })).then(clearIntent, clearIntent);
+      } else if (!showGtdTab) pointerOpenerRef.current?.(row);
       return true;
     };
     const onNext = () => {
@@ -5292,7 +5315,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
       {/* Foreground row content */}
       <div
         ref={isMobile ? contentRef : undefined}
-        className={isMobile ? 'no-callout' : undefined}
+        className={isMobile ? 'message-row-content no-callout' : 'message-row-content'}
         draggable={!isMobile}
         onDragStart={!isMobile ? (e) => onDragStart(e, message) : undefined}
         onClick={handleClick}
