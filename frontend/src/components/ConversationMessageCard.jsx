@@ -279,16 +279,12 @@ export default function ConversationMessageCard({ message, expanded, onToggle, o
     const onReplyAll = () => { if (canHandlePaneShortcut(null, useStore.getState())) shortcutRef.current.reply(true); };
     shortcutBus.on('readerReply', onReply);
     shortcutBus.on('readerReplyAll', onReplyAll);
-    shortcutBus.on('reply', onReply);
-    shortcutBus.on('replyAll', onReplyAll);
     shortcutBus.on('loadRemoteImages', onLoadImages);
     shortcutBus.on('unsubscribe', onUnsubscribe);
     shortcutBus.on('printMessage', onPrint);
     return () => {
       shortcutBus.off('readerReply', onReply);
       shortcutBus.off('readerReplyAll', onReplyAll);
-      shortcutBus.off('reply', onReply);
-      shortcutBus.off('replyAll', onReplyAll);
       shortcutBus.off('loadRemoteImages', onLoadImages);
       shortcutBus.off('unsubscribe', onUnsubscribe);
       shortcutBus.off('printMessage', onPrint);

@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { useStore, selectSelectedMessageMid, selectSelectedMessageAccountId } from '../store/index.js';
 import { buildGtdDisplaySections, isSelectedRow } from '../utils/gtd.js';
 import { useGtdTriage } from '../hooks/useGtdTriage.js';
-import { rememberGtdRailSelection } from '../utils/gtdHotkeys.js';
 import GtdTriageRow from './GtdTriageRow.jsx';
 import ContextMenu from './ContextMenu.jsx';
 
@@ -24,7 +23,7 @@ export default function GtdTabList({ cursorId = null, openerRef }) {
 
   const { contextMenu, setContextMenu, handleGtdAction, openRow, rowActions } = useGtdTriage();
 
-  if (openerRef) openerRef.current = row => { rememberGtdRailSelection(row, activeGtdTab); openRow(row); };
+  if (openerRef) openerRef.current = openRow;
 
   const section = buildGtdDisplaySections(gtdSections).find(s => s.key === activeGtdTab);
   const threads = section?.threads || [];

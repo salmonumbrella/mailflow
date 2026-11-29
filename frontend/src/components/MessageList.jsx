@@ -36,7 +36,7 @@ import {
 } from '../utils/gtd.js';
 import { formatDate, formatDateTime, formatSnoozeUntil } from '../utils/formatDate.js';
 import { SNOOZED_FOLDER, unsnooze, changeSnooze, refreshCounts } from '../utils/snoozeActions.js';
-import { advanceSelectionAfterRemoval, registerRowOpener, openListedRow } from '../utils/listSelection.js';
+import { advanceSelectionAfterRemoval, registerRowOpener } from '../utils/listSelection.js';
 import { pickMessageReplyAlias, resolveReplyRecipients, openReplyFromMessage, openForwardFromMessage, openForwardAsAttachmentFromMessage } from '../utils/composeFromMessage.js';
 import { selectedMessage, markMessageUnread } from '../utils/messageHotkeys.js';
 import { cancelScheduledMarkRead, cancelScheduledMarkReadFor, scheduleMarkReadTimer } from '../utils/markRead.js';
@@ -239,6 +239,7 @@ function MailboxList() {
   const [cursorId, setCursorId] = useState(null);
   const cursorRef = useRef(null);
   const gtdOpenerRef = useRef(null);
+  const pointerOpenerRef = useRef(null);
   const isColumn = currentLayout.direction === 'column';
   const listFirst = useListFirst();
   // List first has no fixed width (null): it is the widest list, not a narrow one.
@@ -1585,10 +1586,13 @@ function MailboxList() {
   const cursorRows = useMemo(() => showGtdTab
     ? (buildGtdDisplaySections(gtdSections).find(section => section.key === activeGtdTab)?.threads || [])
     : displayMessages, [showGtdTab, gtdSections, activeGtdTab, displayMessages]);
+  const lastViewedMessage = Object.values(threadMessages || {}).flat().find(message => message.id === lastViewedMessageId);
+  const lastViewedRowId = cursorRows.find(row => isSelectedRow(row, lastViewedMessageId, lastViewedMessage?.message_id, lastViewedMessage?.account_id)
+    || threadMessages?.[row.thread_id]?.some(message => message.id === lastViewedMessageId))?.id;
   const cursorRowsRef = useRef([]);
   cursorRowsRef.current = cursorRows;
   const cursorContextRef = useRef({});
-  cursorContextRef.current = { rail, showGtdTab, searchFocused, lastViewedMessageId };
+  cursorContextRef.current = { rail, showGtdTab, searchFocused, lastViewedMessageId: lastViewedRowId, selectedMid, selectedAcct };
   useEffect(() => {
     if (cursorRef.current != null && !cursorRows.some(row => row.id === cursorRef.current)) {
       cursorRef.current = null;
@@ -2173,8 +2177,22 @@ function MailboxList() {
       setCursorId(rows[next].id);
       return true;
     };
+    const moveReader = (direction) => {
+      const { rail, showGtdTab, selectedMid, selectedAcct } = cursorContextRef.current;
+      const { selectedMessageId, threadMessages } = getState();
+      if (!rail || !selectedMessageId) return false;
+      const rows = cursorRowsRef.current;
+      const index = rows.findIndex(row => isSelectedRow(row, selectedMessageId, selectedMid, selectedAcct)
+        || threadMessages?.[row.thread_id]?.some(message => message.id === selectedMessageId));
+      // A reader opened outside this collection has no safe adjacent row.
+      if (index < 0 || !rows.length) return true;
+      const row = rows[(index + direction + rows.length) % rows.length];
+      if (showGtdTab) gtdOpenerRef.current?.(row);
+      else pointerOpenerRef.current?.(row);
+      return true;
+    };
     const onNext = () => {
-      if (moveCursor(1)) return;
+      if (moveCursor(1) || moveReader(1)) return;
       const { messages, searchResults, searchQuery, selectedMessageId } = getState();
       const pool = searchQuery.trim() ? searchResults : messages;
       if (!pool.length) return;
@@ -2185,7 +2203,7 @@ function MailboxList() {
     };
 
     const onPrev = () => {
-      if (moveCursor(-1)) return;
+      if (moveCursor(-1) || moveReader(-1)) return;
       const { messages, searchResults, searchQuery, selectedMessageId } = getState();
       const pool = searchQuery.trim() ? searchResults : messages;
       if (!pool.length) return;
@@ -2202,7 +2220,7 @@ function MailboxList() {
         const row = cursorRowsRef.current.find(item => item.id === (cursorRef.current ?? context.lastViewedMessageId)) || cursorRowsRef.current[0];
         if (row) {
           if (context.showGtdTab) gtdOpenerRef.current?.(row);
-          else openListedRow(row);
+          else pointerOpenerRef.current?.(row);
         }
         return;
       }
@@ -2804,6 +2822,7 @@ function MailboxList() {
   // An advance after a delete, archive or move anywhere (the panes included) opens the next row
   // exactly as a click does (utils/listSelection.js). In Drafts a click opens the composer, so
   // there the advance only moves the highlight, as it always has.
+  pointerOpenerRef.current = handleSelect;
   const rowOpenerRef = useRef(null);
   rowOpenerRef.current = (row) => {
     if (isDraftsFolder) { selectListedMessage(useStore, row.id); return; }
@@ -3803,7 +3822,7 @@ function MailboxList() {
             opacity: staleSearchRows ? 0.5 : 1, transition: 'opacity 0.15s',
           }}
         >
-          {showGtdTab ? <GtdTabList cursorId={rail ? cursorId : null} openerRef={gtdOpenerRef} /> : (<>
+          {showGtdTab ? <GtdTabList cursorId={rail && !selectedMessageId ? (cursorId ?? lastViewedRowId) : null} openerRef={gtdOpenerRef} /> : (<>
           {/* Pull-to-refresh indicator */}
           {isMobile && (
             <div style={{
@@ -4350,7 +4369,7 @@ function MailboxList() {
                 selectedMessageId={selectedMessageId}
                 selectedMid={selectedMid}
                 selectedAcct={selectedAcct}
-                lastViewedMessageId={rail ? cursorId : lastViewedMessageId}
+                lastViewedMessageId={rail ? (cursorId ?? lastViewedRowId) : lastViewedMessageId}
                 showAccount={false} /* No per-account dot on unified rows: it added noise beside the unread indicator; the account is visible in the message pane header. */
                 isNarrow={isNarrow}
                 onThreadClick={() => handleThreadClick(message)}
@@ -4396,7 +4415,7 @@ function MailboxList() {
                 key={message.id}
                 message={message}
                 selected={isSelectedRow(message, selectedMessageId, selectedMid, selectedAcct)}
-                lastViewed={(rail ? cursorId : lastViewedMessageId) === message.id && selectedMessageId !== message.id}
+                lastViewed={(rail ? (cursorId ?? lastViewedRowId) : lastViewedMessageId) === message.id && selectedMessageId !== message.id}
                 isChecked={selectedIds.has(message.id)}
                 selectionMode={selectionMode}
                 showAccount={false} /* No per-account dot on unified rows: it added noise beside the unread indicator; the account is visible in the message pane header. */

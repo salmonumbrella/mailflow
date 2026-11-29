@@ -419,6 +419,8 @@ describe('conversation pane', () => {
         root.render(React.createElement(ConversationPane, { key: 'palette-reply', threadId: '<1@x>', folder: 'INBOX', selectedMessageId: 'm3' }));
         await new Promise(r => setTimeout(r, 50));
       });
+      await React.act(async () => { shortcutBus.emit('reply'); shortcutBus.emit('replyAll'); });
+      assert.deepEqual(replies, [], 'legacy reply shortcuts do not reach conversation cards');
       await React.act(async () => { shortcutBus.emit('readerReply'); shortcutBus.emit('readerReplyAll'); });
       assert.deepEqual(replies.map(reply => [reply.inReplyTo, reply.isReplyAll]), [['<3@x>', false], ['<3@x>', true]]);
     } finally {

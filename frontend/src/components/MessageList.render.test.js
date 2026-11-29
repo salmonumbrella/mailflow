@@ -161,6 +161,70 @@ test('Superhuman cursor follows a pointer-selected reader after returning to the
   useStore.setState({ layout: 'comfortable', selectedMessageId: null });
 });
 
+test('Superhuman reader follows the displayed GTD section and returns its visible origin', async (t) => {
+  const original = useStore.getState();
+  const inbox = [MESSAGE, { ...MESSAGE, id: 'inbox-2', uid: 2 }];
+  const todo = [1, 2, 3].map(n => ({ ...MESSAGE, id: `todo-${n}`, uid: n, message_id: `<todo-${n}@example.com>`, is_read: true }));
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+    root = null; ROUTES = {};
+    useStore.setState({ layout: original.layout, openCompose: original.openCompose, selectedMessageId: null, activeGtdTab: null, gtdSections: null, enabledPlugins: original.enabledPlugins });
+  });
+  useStore.setState({ layout: 'superhuman', selectedMessageId: null, lastViewedMessageId: null });
+  await mount({ rows: inbox, threadedView: false, accounts: [{ ...ACCOUNT, gtd_enabled: true }] });
+  for (const row of todo) ROUTES[`/mail/messages/${row.id}`] = [200, row];
+  await React.act(async () => useStore.setState({ enabledPlugins: ['gtd'], activeGtdTab: 'todo', gtdSections: { todo: { threads: todo } } }));
+  CALLS = [];
+  await React.act(async () => { shortcutBus.emit('nextMessage'); shortcutBus.emit('nextMessage'); });
+  assert.equal(useStore.getState().selectedMessageId, null);
+  assert.equal(CALLS.length, 0, 'browsing sends no mail requests');
+  await React.act(async () => { shortcutBus.emit('openMessage'); await new Promise(r => setTimeout(r, 10)); });
+  assert.equal(useStore.getState().selectedMessageId, 'todo-2');
+  for (const [event, expected] of [['nextMessage', 'todo-3'], ['nextMessage', 'todo-1'], ['prevMessage', 'todo-3']]) {
+    await React.act(async () => { shortcutBus.emit(event); await new Promise(r => setTimeout(r, 10)); });
+    assert.equal(useStore.getState().selectedMessageId, expected);
+  }
+  assert.equal(CALLS.some(c => c.path.includes('/mail/messages/inbox-2') || (c.path.includes('bulk-read') && JSON.stringify(c.body).includes('msg-1'))), false, JSON.stringify(CALLS));
+  await React.act(async () => useStore.getState().setSelectedMessage(null));
+  assert.equal(container.querySelector('[data-msgid="todo-3"]')?.style.background, 'var(--accent-glow)');
+  await React.act(async () => useStore.getState().setSelectedMessage('outside-collection'));
+  CALLS = [];
+  await React.act(async () => { shortcutBus.emit('nextMessage'); shortcutBus.emit('prevMessage'); });
+  assert.equal(useStore.getState().selectedMessageId, 'outside-collection');
+  assert.equal(CALLS.length, 0);
+});
+
+test('Superhuman Enter reopens a draft with its body and Bcc, and preserves failure behavior', async (t) => {
+  const original = useStore.getState();
+  const rows = [1, 2].map(n => ({ ...MESSAGE, id: `key-draft-${n}`, message_id: `<key-draft-${n}@example.com>`, folder: 'Drafts', uid: n, is_read: true }));
+  const opened = [];
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+    root = null; ROUTES = {};
+    useStore.setState({ layout: original.layout, openCompose: original.openCompose, selectedMessageId: null, notifications: [] });
+  });
+  useStore.setState({ layout: 'superhuman', selectedMessageId: null, lastViewedMessageId: null, openCompose: data => opened.push(data) });
+  await mount({ rows, threadedView: false, folder: 'Drafts' });
+  await React.act(async () => useStore.setState({ selectedMessageId: null, lastViewedMessageId: null }));
+  CALLS = [];
+  ROUTES = { '/mail/messages/key-draft-2/body?remoteImages=1': [200, { html: '<p>draft body</p>' }], '/mail/messages/key-draft-2/bcc': [200, { bcc: [{ email: 'bcc@example.com' }] }] };
+  await React.act(async () => { shortcutBus.emit('nextMessage'); shortcutBus.emit('nextMessage'); });
+  await React.act(async () => { shortcutBus.emit('openMessage'); await new Promise(r => setTimeout(r, 10)); });
+  assert.equal(opened.length, 1, JSON.stringify(CALLS));
+  assert.equal(opened[0].body, '<p>draft body</p>');
+  assert.deepEqual(opened[0].bcc, [{ email: 'bcc@example.com' }]);
+  ROUTES['/mail/messages/key-draft-2/bcc'] = [502, { error: 'unavailable' }];
+  await React.act(async () => { shortcutBus.emit('openMessage'); await new Promise(r => setTimeout(r, 10)); });
+  assert.equal(opened.length, 1);
+  assert.equal(useStore.getState().selectedMessageId, 'key-draft-2');
+  ROUTES['/mail/messages/key-draft-2/bcc'] = [200, { bcc: [] }];
+  ROUTES['/mail/messages/key-draft-2/body?remoteImages=1'] = [500, { error: 'body unavailable' }];
+  await React.act(async () => useStore.getState().setSelectedMessage(null));
+  await React.act(async () => { shortcutBus.emit('openMessage'); await new Promise(r => setTimeout(r, 10)); });
+  assert.equal(opened.length, 1);
+  assert.equal(useStore.getState().selectedMessageId, 'key-draft-2');
+});
+
 describe('MessageList — drag source (#130)', () => {
   test('an ordinary message row is draggable', async () => {
     await mount({ rows: [MESSAGE], threadedView: false });
