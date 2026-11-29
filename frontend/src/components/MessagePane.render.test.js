@@ -133,6 +133,37 @@ test('contextual reader commands ignore a simultaneously open detached reader', 
   }
 });
 
+test('detached Archive advances the main reader only when it shows the same message', async () => {
+  const original = useStore.getState();
+  const detachedContainer = document.body.appendChild(document.createElement('div'));
+  const detached = createRoot(detachedContainer);
+  try {
+    for (const selectedId of [MSG_A.id, MSG_B.id]) {
+      await React.act(async () => {
+        useStore.setState({ layout: 'comfortable', afterRemove: 'next', searchQuery: '', notifications: [],
+          messages: [MSG_A, MSG_B], selectedMessageId: selectedId });
+        root.render(React.createElement(MessagePane));
+        detached.render(React.createElement(MessagePane, { windowMessageId: MSG_A.id }));
+      });
+      const archive = [...detachedContainer.querySelectorAll('button')]
+        .find(button => (button.getAttribute('title') || '').split(' (')[0] === 'message.archive');
+      assert.ok(archive);
+      await React.act(async () => { archive.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+      assert.equal(useStore.getState().selectedMessageId, MSG_B.id);
+      assert.deepEqual(useStore.getState().messages.map(m => m.id), [MSG_B.id]);
+      await React.act(async () => useStore.getState().notifications.find(n => n.title === 'message.archived.title').onUndo());
+    }
+  } finally {
+    await React.act(async () => {
+      for (const toast of useStore.getState().notifications) toast.onUndo?.();
+      detached.unmount();
+      useStore.setState({ layout: original.layout, afterRemove: original.afterRemove, searchQuery: original.searchQuery,
+        notifications: original.notifications, messages: original.messages, selectedMessageId: original.selectedMessageId });
+    });
+    detachedContainer.remove();
+  }
+});
+
 describe('MessagePane renders', () => {
   test('mounts with a message selected without throwing', async () => {
     useStore.getState().setSelectedMessage('a1');

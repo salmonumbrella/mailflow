@@ -1027,7 +1027,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
     const archived = message;
     const state = useStore.getState();
     const listed = (state.searchQuery.trim() ? state.searchResults : state.messages).find(row => row.id === archived.id);
-    if (!windowMode) advanceSelectionAfterRemoval(archived.id);
+    advanceSelectionAfterRemoval(archived.id);
     removeMessage(archived.id);
     closeWindowIfWindowed();
     const unreadDelta = inboxShare(archived, archived.is_read ? 0 : 1);

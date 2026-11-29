@@ -2866,7 +2866,7 @@ function MailboxList() {
     handleSelect(row);
   };
   useEffect(() => registerRowOpener(row => rowOpenerRef.current?.(row), () => {
-    if (!cursorContextRef.current.rail || !cursorContextRef.current.showGtdTab || useStore.getState().layout !== 'superhuman') return null;
+    if (!cursorContextRef.current.rail || !cursorContextRef.current.showGtdTab || !LAYOUTS[normalizeLayout(useStore.getState().layout)].rail) return null;
     return { rows: cursorRowsRef.current, open: row => openGtdNavigation(row, { allowCleared: true, origin: useStore.getState().selectedMessageId }) };
   }), []);
 
