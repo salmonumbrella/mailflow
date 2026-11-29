@@ -123,7 +123,7 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
       .catch(err => { if (!cancelled) setError(err.message); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [threadId, folder, unified, accountId]);
+  }, [threadId, folder, unified, accountId, conversationIdentity]);
 
   // A reply that lands while the conversation is open shows up in its list row (the count and
   // date change) but the pane fetched once, so it stayed out until the conversation was opened
@@ -153,10 +153,7 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
     return () => { cancelled = true; };
   }, [threadId, folder, unified, accountId, listedVersion, conversationIsCurrent]);
 
-  // The pane stays mounted from one conversation to the next, so an open picker would
-  // otherwise apply its pick to a conversation it was not opened on. The previous
-  // conversation's cards and buttons stay on screen until the next one lands, so a picker can
-  // still be opened on them after this runs; the fetch above closes that one when it lands.
+  // A picker belongs to the conversation scope where it opened.
   useEffect(() => { setPicker(null); }, [conversationIdentity]);
 
   // Opening a message from the list opens it here too. Picking a different message in the

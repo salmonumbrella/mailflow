@@ -8,7 +8,6 @@ import { formatMessageDateTime } from '../utils/formatDate.js';
 import { shortcutBus } from '../utils/shortcutBus.js';
 import { canHandlePaneShortcut } from '../utils/shortcutApplicability.js';
 import { useMobile } from '../hooks/useMobile.js';
-import { LAYOUTS } from '../layouts.js';
 import { useListFirst } from '../hooks/useListFirst.js';
 import { closeOpenMessage } from '../utils/closeMessage.js';
 import { useSwipeBack } from '../hooks/useSwipeBack.js';
@@ -40,7 +39,7 @@ import { useAiActions } from '../hooks/useAiActions.js';
 import AttachmentStrip from './AttachmentStrip.jsx';
 import {
   ActionBtn, MessageTools, ReplySplitButton, RemoteImagesNotice, UnsubscribeNotice, TOUCH_MIN,
-  AiReplyIcon, ForwardIcon, ArchiveIcon, MoveIcon, SnoozeIcon, SpamIcon, HamIcon, TodoistIcon, ReadStateIcon, HeadersIcon,
+  AiReplyIcon, ForwardIcon, ArchiveIcon, MoveIcon, SpamIcon, HamIcon, TodoistIcon, ReadStateIcon, HeadersIcon,
   DownloadIcon, PrintIcon, DarkToggleIcon, StarIcon, TrashIcon, useShortcutTitle,
 } from './MessageActions.jsx';
 const USE_DIV_RENDER = import.meta.env.VITE_EMAIL_DIV_RENDER === 'true';
@@ -106,7 +105,6 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
   const isMobile = useMobile();
   // List first (#596): the message has the content area to itself, with a Back bar as on a phone.
   const listFirst = useListFirst();
-  const rail = useStore(s => Boolean(LAYOUTS[s.layout]?.rail));
   // A tooltip with the action's keyboard shortcut, on a desktop.
   const withShortcut = useShortcutTitle();
   const defaultReplyAll = replyDefault === 'replyAll';
@@ -269,7 +267,6 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
   const imagesRequestedRef = useRef(new Set());
   // Ref holding the latest pane action handlers so shortcut subscriptions ([] deps) never go stale
   const paneActionsRef = useRef({});
-  const snoozeButtonRef = useRef(null);
   const emailScaleRef = useRef(1); // scale applied to wide emails that resist CSS reflow
 
   const getPaneSelectionText = useCallback(() => {
@@ -642,7 +639,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
   paneActionsRef.current = {
     archive: () => handleArchive(),
     snooze: () => {
-      const rect = snoozeButtonRef.current?.getBoundingClientRect();
+      const rect = moveBtnRef.current?.getBoundingClientRect();
       if (rect && message) setContextMenu({ x: rect.left, y: rect.bottom + 4, message, defaultSnoozeView: true });
     },
     reply:      () => handleReply(defaultReplyAll),
@@ -1479,8 +1476,6 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
         <ActionBtn onClick={handleArchive} label={t('message.archive')} title={withShortcut(t('message.archive'), 'archive')} touch={isMobile}>
           <ArchiveIcon />
         </ActionBtn>
-
-        {rail && !isMobile && <ActionBtn btnRef={snoozeButtonRef} onClick={() => paneActionsRef.current.snooze()} label={t('contextMenu.snooze.label')}><SnoozeIcon /></ActionBtn>}
 
         {/* Move to folder */}
         <div style={{ position: 'relative', display: 'flex', ...(isMobile ? { minWidth: TOUCH_MIN } : {}) }} ref={moveBtnRef}>
