@@ -66,6 +66,16 @@ export const LAYOUTS = {
     rowPx: 20,
   },
 
+  superhuman: {
+    labelKey: 'messageList.layouts.superhuman.label',
+    label: 'Superhuman',
+    descriptionKey: 'messageList.layouts.superhuman.description',
+    description: 'Keyboard-first list with a compact navigation rail',
+    direction: 'row', listWidth: null, listFirst: true, inlineRows: true, rail: true,
+    // Mobile uses the comfortable metrics; the compact desktop row is set in CSS.
+    rowPy: 16, rowPx: 16,
+  },
+
   vertical: {
     labelKey: 'messageList.layouts.vertical.label',
     label: 'Vertical Split',

@@ -11,6 +11,7 @@ import { downloadEml } from '../utils/downloadEml.js';
 import { buildPrintDocument, openPrintWindow, printInWindow } from '../utils/printMessage.js';
 import { openReplyFromMessage, openForwardFromMessage } from '../utils/composeFromMessage.js';
 import { shortcutBus } from '../utils/shortcutBus.js';
+import { canHandlePaneShortcut } from '../utils/shortcutApplicability.js';
 import MessageBodyView from './MessageBodyView.jsx';
 import AttachmentStrip from './AttachmentStrip.jsx';
 import { isDarkTheme, canShowDark, showDark } from '../utils/darkScheme.js';
@@ -267,17 +268,23 @@ export default function ConversationMessageCard({ message, expanded, onToggle, o
   };
 
   const shortcutRef = useRef(null);
-  shortcutRef.current = { loadRemoteImages, handleUnsubscribe, print: handlePrint };
+  shortcutRef.current = { loadRemoteImages, handleUnsubscribe, print: handlePrint, reply: replyAll => openReplyFromMessage(message, { accounts, folders: useStore.getState().folders, openCompose, getMessageBody: loadedBody, replyAll }) };
   useEffect(() => {
     if (!selected) return;
     const onLoadImages = () => { if (expanded) shortcutRef.current.loadRemoteImages(); };
     const onUnsubscribe = () => shortcutRef.current.handleUnsubscribe();
     // Print the selected message, as the print shortcut does in the single-message pane.
     const onPrint = () => { if (expanded) shortcutRef.current.print(); };
+    const onReply = () => { if (canHandlePaneShortcut(null, useStore.getState())) shortcutRef.current.reply(false); };
+    const onReplyAll = () => { if (canHandlePaneShortcut(null, useStore.getState())) shortcutRef.current.reply(true); };
+    shortcutBus.on('readerReply', onReply);
+    shortcutBus.on('readerReplyAll', onReplyAll);
     shortcutBus.on('loadRemoteImages', onLoadImages);
     shortcutBus.on('unsubscribe', onUnsubscribe);
     shortcutBus.on('printMessage', onPrint);
     return () => {
+      shortcutBus.off('readerReply', onReply);
+      shortcutBus.off('readerReplyAll', onReplyAll);
       shortcutBus.off('loadRemoteImages', onLoadImages);
       shortcutBus.off('unsubscribe', onUnsubscribe);
       shortcutBus.off('printMessage', onPrint);

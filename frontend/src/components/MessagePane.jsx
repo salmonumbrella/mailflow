@@ -637,7 +637,13 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
 
   // Keep pane action refs current every render
   paneActionsRef.current = {
+    archive: () => handleArchive(),
+    snooze: () => {
+      const rect = moveBtnRef.current?.getBoundingClientRect();
+      if (rect && message) setContextMenu({ x: rect.left, y: rect.bottom + 4, message, defaultSnoozeView: true });
+    },
     reply:      () => handleReply(defaultReplyAll),
+    explicitReply: () => handleReply(false),
     replyAll:   () => handleReply(true),
     toggleStar: handleStarToggle,
     print:      handlePrint,
@@ -656,6 +662,11 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
   // Registered once ([] deps); live state is accessed through paneActionsRef.
   useEffect(() => {
     const active = () => canHandlePaneShortcut(windowMessageId, useStore.getState());
+    const mainReader = () => windowMessageId == null && active();
+    const onReaderArchive = () => { if (mainReader()) paneActionsRef.current.archive(); };
+    const onReaderSnooze = () => { if (mainReader()) paneActionsRef.current.snooze(); };
+    const onReaderReply = () => { if (mainReader()) paneActionsRef.current.explicitReply(); };
+    const onReaderReplyAll = () => { if (mainReader()) paneActionsRef.current.replyAll(); };
     const onReply        = () => { if (active()) paneActionsRef.current.reply(); };
     const onReplyAll     = () => { if (active()) paneActionsRef.current.replyAll(); };
     const onToggleStar   = () => { if (active()) paneActionsRef.current.toggleStar(); };
@@ -668,6 +679,10 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
       autoMarkReadTimerRef.current = null;
     };
 
+    shortcutBus.on('readerArchive', onReaderArchive);
+    shortcutBus.on('readerSnooze', onReaderSnooze);
+    shortcutBus.on('readerReply', onReaderReply);
+    shortcutBus.on('readerReplyAll', onReaderReplyAll);
     shortcutBus.on('reply',         onReply);
     shortcutBus.on('replyAll',      onReplyAll);
     shortcutBus.on('toggleStar',    onToggleStar);
@@ -677,6 +692,10 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
     shortcutBus.on('markUnread', onExplicitUnread);
 
     return () => {
+      shortcutBus.off('readerArchive', onReaderArchive);
+      shortcutBus.off('readerSnooze', onReaderSnooze);
+      shortcutBus.off('readerReply', onReaderReply);
+      shortcutBus.off('readerReplyAll', onReaderReplyAll);
       shortcutBus.off('reply',         onReply);
       shortcutBus.off('replyAll',      onReplyAll);
       shortcutBus.off('toggleStar',    onToggleStar);
@@ -1006,21 +1025,34 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
 
   const handleArchive = () => {
     const archived = message;
+    const state = useStore.getState();
+    const listed = (state.searchQuery.trim() ? state.searchResults : state.messages).find(row => row.id === archived.id);
     advanceSelectionAfterRemoval(archived.id);
     removeMessage(archived.id);
     closeWindowIfWindowed();
     const unreadDelta = inboxShare(archived, archived.is_read ? 0 : 1);
     if (unreadDelta > 0) decrementUnread(archived.account_id, unreadDelta, { undoable: true });
+    const restore = () => {
+      if (listed) useStore.getState().restoreMessages([listed]);
+      if (unreadDelta > 0) incrementUnread(archived.account_id, unreadDelta);
+    };
     let undone = false;
     const timer = holdUndoable(async () => {
       if (undone) return;
       try {
         const result = await api.bulkArchive([archived.id]);
-        if (result.noArchiveFolder?.length) {
+        if (!result?.archived?.includes(archived.id)) {
+          restore();
+          if (!result?.noArchiveFolder?.length) {
+            addNotification({ title: t('message.archived.failTitle'), body: t('message.archived.failBody') });
+          }
+        }
+        if (result?.noArchiveFolder?.length) {
           addNotification({ title: t('message.archived.noFolderTitle'), body: t('message.archived.noFolderBody') });
         }
       } catch (err) {
         console.error('Archive failed:', err);
+        restore();
         addNotification({ title: t('message.archived.failTitle'), body: t('message.archived.failBody') });
       }
     }, UNDO_COMMIT_DELAY_MS);
@@ -1032,8 +1064,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
         if (!releaseUndoable(timer)) return;
         undone = true;
         // Back into the list it left, not into one opened since (#630).
-        useStore.getState().restoreMessages([archived]);
-        if (unreadDelta > 0) incrementUnread(archived.account_id, unreadDelta);
+        restore();
       },
     });
   };
@@ -2104,6 +2135,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
           y={contextMenu.y}
           message={contextMenu.message}
           variant="messagePane"
+          defaultSnoozeView={contextMenu.defaultSnoozeView}
           selectedText={getPaneSelectionText()}
           onClose={() => setContextMenu(null)}
           onAction={handlePaneContextAction}

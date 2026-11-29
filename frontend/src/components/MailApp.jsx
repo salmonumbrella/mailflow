@@ -193,6 +193,8 @@ export default function MailApp() {
   // List first (#596): on a desktop the list or the open message fills the content area and Back
   // returns to the list, as on a phone.
   const listFirst = !isMobile && Boolean(currentLayout.listFirst);
+  const rail = !isMobile && Boolean(currentLayout.rail);
+  const readerHidesSidebar = rail && Boolean(selectedMessageId);
   const singleView = isMobile || listFirst;
 
   // Shortcut hint (e.g. "⌘/") for the collapse/expand tooltips, derived from the
@@ -310,16 +312,18 @@ export default function MailApp() {
   useEffect(() => {
     if (!listFirst) return undefined;
     const onKey = (e) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || !selectedMessageIdRef.current) return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (composingRef.current || showAdminRef.current || paletteOpenRef.current) return;
       if (document.querySelector('[role="menu"], [role="dialog"], [role="listbox"]')) return;
       const tag = e.target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target.isContentEditable) return;
-      closeOpenMessage();
+      if (rail && useStore.getState().mobileSidebarOpen) {
+        setMobileSidebarOpen(false);
+      } else if (selectedMessageIdRef.current) closeOpenMessage();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [listFirst]);
+  }, [listFirst, rail, setMobileSidebarOpen]);
 
   const wsRef = useWebSocket();
 
@@ -696,6 +700,18 @@ export default function MailApp() {
         return;
       }
 
+      // The Superhuman list adds Enter as a default when the user has not bound it.
+      if (rail && resolved === 'Enter' && !action && !Object.hasOwn(shortcuts, 'openMessage') && !e.defaultPrevented) {
+        const { selectedMessageId, mobileSidebarOpen } = useStore.getState();
+        if (!selectedMessageId && !mobileSidebarOpen && !showShortcutHelpRef.current &&
+            !e.target.closest('button, a, [role="button"]') &&
+            !document.querySelector('[role="menu"], [role="dialog"], [role="listbox"]')) {
+          e.preventDefault();
+          dispatchAction('openMessage');
+          return;
+        }
+      }
+
       // Skip non-character keys that aren't bound (arrow keys, F-keys, etc.)
       if (['Tab', 'Enter', 'Backspace', 'Delete',
            'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
@@ -722,7 +738,7 @@ export default function MailApp() {
       document.removeEventListener('keydown', handler);
       clearPending();
     };
-  }, [shortcuts, isMobile, rightSidebarApplicable]);
+  }, [shortcuts, isMobile, rail, rightSidebarApplicable]);
 
   // Subscribe to global actions that MailApp owns
   useEffect(() => {
@@ -762,12 +778,16 @@ export default function MailApp() {
   useEffect(() => {
     const actions = ['toggleLeftSidebar', ...Array.from({ length: 9 }, (_, i) => `goVisibleMailbox${i + 1}`)];
     const handlers = actions.map(action => {
-      const handler = () => runMailboxShortcut(action, useStore.getState(), document.querySelector('[data-mailbox-sidebar]'));
+      const handler = () => {
+        const state = useStore.getState();
+        if (action === 'toggleLeftSidebar' && !isMobile && LAYOUTS[state.layout]?.rail) state.setMobileSidebarOpen(!state.mobileSidebarOpen);
+        else runMailboxShortcut(action, state, document.querySelector('[data-mailbox-sidebar]'));
+      };
       shortcutBus.on(action, handler);
       return [action, handler];
     });
     return () => handlers.forEach(([action, handler]) => shortcutBus.off(action, handler));
-  }, []);
+  }, [isMobile]);
 
   // Close help overlay on Escape
   useEffect(() => {
@@ -919,8 +939,13 @@ export default function MailApp() {
         </>
       ) : (
         <>
-          <Sidebar />
-          {!sidebarCollapsed && (
+          {rail ? (
+            <div style={{ width: 60, flexShrink: 0, position: 'relative', zIndex: 901 }}>
+              {mobileSidebarOpen && <div onClick={() => setMobileSidebarOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 0, background: 'var(--overlay-scrim)' }} />}
+              <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, zIndex: 1, boxShadow: mobileSidebarOpen ? 'var(--shadow-drawer)' : 'none' }}><Sidebar drawer /></div>
+            </div>
+          ) : <Sidebar />}
+          {!rail && !sidebarCollapsed && (
             <div
               onMouseDown={handleSidebarResizeMouseDown}
               style={{
@@ -977,7 +1002,7 @@ export default function MailApp() {
               {currentLayout.direction === 'row' && rightSidebarContent != null && (
                 <>
                   {/* Resize handle is omitted while the sidebar is hidden. */}
-                  {!rightSidebarHidden && (
+                  {!rightSidebarHidden && !readerHidesSidebar && (
                     <div
                       onMouseDown={handleRightSidebarResizeMouseDown}
                       style={{
@@ -995,7 +1020,7 @@ export default function MailApp() {
                       directions animate. */}
                   <div style={{
                     position: 'relative', flexShrink: 0, overflow: 'hidden', height: '100%',
-                    width: rightSidebarHidden ? 0 : 'var(--right-sidebar-width, 296px)',
+                    width: rightSidebarHidden || readerHidesSidebar ? 0 : 'var(--right-sidebar-width, 296px)',
                     // Disabled while dragging (mirrors Sidebar's isSidebarResizing guard):
                     // otherwise every mousemove's CSS-var write would animate toward the new
                     // width instead of tracking the cursor.
@@ -1003,14 +1028,14 @@ export default function MailApp() {
                   }}>
                     <div style={{
                       width: 'var(--right-sidebar-width, 296px)', height: '100%',
-                      transform: rightSidebarHidden ? 'translateX(100%)' : 'translateX(0)',
+                      transform: rightSidebarHidden || readerHidesSidebar ? 'translateX(100%)' : 'translateX(0)',
                       transition: 'transform 0.2s ease',
                     }}>
                       {rightSidebarContent}
                     </div>
                   </div>
                   {/* Slim always-visible reopen affordance pinned to the right edge. */}
-                  {rightSidebarHidden && (
+                  {rightSidebarHidden && !readerHidesSidebar && (
                     <button
                       onClick={toggleRightSidebarHidden}
                       aria-label={t('rightSidebar.show')}

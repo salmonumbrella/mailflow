@@ -49,12 +49,12 @@ const ROW_VARIANTS = {
 
 export default function GtdEntryRow({
   thread, sectionKey, variant, selected, t,
-  onClick, onContextMenu, onHoverTargetEnter, renderHoverActions,
+  onClick, onContextMenu, onHoverTargetEnter, renderHoverActions, cursor = false,
 }) {
   const v = ROW_VARIANTS[variant];
   const isWaiting = sectionKey === 'waiting';
   const hoverBackground = variant === 'sidebar' ? 'var(--bg-tertiary)' : 'var(--bg-hover)';
-  const selectedBackground = variant === 'sidebar' ? 'var(--accent-glow)' : 'var(--bg-tertiary)';
+  const selectedBackground = variant === 'sidebar' || cursor ? 'var(--accent-glow)' : 'var(--bg-tertiary)';
   const { rowState, unread, days, stale, sender } = resolveRowDisplay(thread, sectionKey);
 
   // The hover cluster renders only when the caller passes renderHoverActions — both
@@ -74,6 +74,7 @@ export default function GtdEntryRow({
   return (
     <div
       className={variant === 'list' ? 'mail-gtd-row' : undefined}
+      data-gtd-rowid={variant === 'list' ? thread.id : undefined}
       onClick={onClick}
       onContextMenu={onContextMenu}
       style={{
