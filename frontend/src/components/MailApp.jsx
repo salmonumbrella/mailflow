@@ -312,16 +312,12 @@ export default function MailApp() {
   useEffect(() => {
     if (!listFirst) return undefined;
     const onKey = (e) => {
-      if (e.defaultPrevented || (e.key !== 'Escape' && !(rail && e.key === 'Enter'))) return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (composingRef.current || showAdminRef.current || paletteOpenRef.current) return;
       if (document.querySelector('[role="menu"], [role="dialog"], [role="listbox"]')) return;
       const tag = e.target.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target.isContentEditable) return;
-      if (e.key === 'Enter') {
-        if (selectedMessageIdRef.current || useStore.getState().mobileSidebarOpen || e.target.closest('button, a') || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-        e.preventDefault();
-        shortcutBus.emit('openMessage');
-      } else if (rail && useStore.getState().mobileSidebarOpen) {
+      if (rail && useStore.getState().mobileSidebarOpen) {
         setMobileSidebarOpen(false);
       } else if (selectedMessageIdRef.current) closeOpenMessage();
     };
@@ -704,6 +700,18 @@ export default function MailApp() {
         return;
       }
 
+      // The Superhuman list adds Enter as a default when the user has not bound it.
+      if (rail && resolved === 'Enter' && !action && !Object.hasOwn(shortcuts, 'openMessage') && !e.defaultPrevented) {
+        const { selectedMessageId, mobileSidebarOpen } = useStore.getState();
+        if (!selectedMessageId && !mobileSidebarOpen && !showShortcutHelpRef.current &&
+            !e.target.closest('button, a, [role="button"]') &&
+            !document.querySelector('[role="menu"], [role="dialog"], [role="listbox"]')) {
+          e.preventDefault();
+          dispatchAction('openMessage');
+          return;
+        }
+      }
+
       // Skip non-character keys that aren't bound (arrow keys, F-keys, etc.)
       if (['Tab', 'Enter', 'Backspace', 'Delete',
            'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
@@ -730,7 +738,7 @@ export default function MailApp() {
       document.removeEventListener('keydown', handler);
       clearPending();
     };
-  }, [shortcuts, isMobile, rightSidebarApplicable]);
+  }, [shortcuts, isMobile, rail, rightSidebarApplicable]);
 
   // Subscribe to global actions that MailApp owns
   useEffect(() => {

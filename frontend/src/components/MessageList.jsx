@@ -1583,12 +1583,16 @@ function MailboxList() {
     }
     return results;
   })();
-  const cursorRows = useMemo(() => showGtdTab
+  const cursorRows = useMemo(() => rail && showGtdTab
     ? (buildGtdDisplaySections(gtdSections).find(section => section.key === activeGtdTab)?.threads || [])
-    : displayMessages, [showGtdTab, gtdSections, activeGtdTab, displayMessages]);
-  const lastViewedMessage = Object.values(threadMessages || {}).flat().find(message => message.id === lastViewedMessageId);
-  const lastViewedRowId = cursorRows.find(row => isSelectedRow(row, lastViewedMessageId, lastViewedMessage?.message_id, lastViewedMessage?.account_id)
-    || threadMessages?.[row.thread_id]?.some(message => message.id === lastViewedMessageId))?.id;
+    : displayMessages, [rail, showGtdTab, gtdSections, activeGtdTab, displayMessages]);
+  const lastViewedRowId = useMemo(() => {
+    if (!rail || !lastViewedMessageId) return null;
+    if (cursorRows.some(row => row.id === lastViewedMessageId)) return lastViewedMessageId;
+    const lastViewedMessage = Object.values(threadMessages).flat().find(message => message.id === lastViewedMessageId);
+    return cursorRows.find(row => isSelectedRow(row, lastViewedMessageId, lastViewedMessage?.message_id, lastViewedMessage?.account_id)
+      || threadMessages[row.thread_id]?.some(message => message.id === lastViewedMessageId))?.id;
+  }, [rail, lastViewedMessageId, cursorRows, threadMessages]);
   const cursorRowsRef = useRef([]);
   cursorRowsRef.current = cursorRows;
   const cursorContextRef = useRef({});

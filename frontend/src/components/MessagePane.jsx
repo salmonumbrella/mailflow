@@ -106,6 +106,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
   const isMobile = useMobile();
   // List first (#596): the message has the content area to itself, with a Back bar as on a phone.
   const listFirst = useListFirst();
+  const rail = useStore(s => Boolean(LAYOUTS[s.layout]?.rail));
   // A tooltip with the action's keyboard shortcut, on a desktop.
   const withShortcut = useShortcutTitle();
   const defaultReplyAll = replyDefault === 'replyAll';
@@ -1466,7 +1467,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
           <ArchiveIcon />
         </ActionBtn>
 
-        {LAYOUTS[useStore.getState().layout]?.rail && !isMobile && <ActionBtn btnRef={snoozeButtonRef} onClick={() => paneActionsRef.current.snooze()} label={t('contextMenu.snooze.label')}><SnoozeIcon /></ActionBtn>}
+        {rail && !isMobile && <ActionBtn btnRef={snoozeButtonRef} onClick={() => paneActionsRef.current.snooze()} label={t('contextMenu.snooze.label')}><SnoozeIcon /></ActionBtn>}
 
         {/* Move to folder */}
         <div style={{ position: 'relative', display: 'flex', ...(isMobile ? { minWidth: TOUCH_MIN } : {}) }} ref={moveBtnRef}>
