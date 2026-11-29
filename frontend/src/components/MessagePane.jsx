@@ -1050,7 +1050,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
             addNotification({ title: t('message.archived.failTitle'), body: t('message.archived.failBody') });
           }
         }
-        if (result.noArchiveFolder?.length) {
+        if (result?.noArchiveFolder?.length) {
           addNotification({ title: t('message.archived.noFolderTitle'), body: t('message.archived.noFolderBody') });
         }
       } catch (err) {

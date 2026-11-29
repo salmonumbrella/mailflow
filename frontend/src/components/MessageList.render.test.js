@@ -1333,14 +1333,20 @@ describe('MessageList — the badge after deleting the last unread message (#701
   const counts = (n, revision) => ({ byAccount: { 'acct-1': n }, snapshots: { 'acct-1': { revision, known: true, stale: false, observedAt: new Date().toISOString() } } });
 
   test('a count observed before the delete was sent does not bring the badge back to 1', async (t) => {
+    const originalCounts = useStore.getState();
     const row = { ...MESSAGE, id: 'last-unread-701', uid: 701, message_id: '<last-701@example.com>' };
     await mount({ rows: [row], threadedView: false });
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
     t.after(async () => {
       // Cancel the delete still waiting out its undo window rather than send it.
       useStore.getState().notifications.find(n => typeof n.onUndo === 'function')?.onUndo();
-      await React.act(async () => { useStore.setState({ notifications: [], selectedMessageId: null }); });
+      await React.act(async () => {
+        useStore.setState({ pendingCounts: {} });
+        useStore.getState().setUnreadCounts(originalCounts.serverUnreadCounts);
+        useStore.setState({ notifications: [], selectedMessageId: null, pendingCounts: originalCounts.pendingCounts, serverUnreadCounts: originalCounts.serverUnreadCounts, unreadCounts: originalCounts.unreadCounts });
+      });
     });
+    useStore.setState({ pendingCounts: {}, serverUnreadCounts: { total: 0, byAccount: {}, snapshots: {} } });
     useStore.getState().setUnreadCounts(counts(1, '7010'));
     await React.act(async () => { useStore.getState().setSelectedMessage(row.id); });
     await React.act(async () => { shortcutBus.emit('delete'); await new Promise(r => setTimeout(r, 30)); });
@@ -1971,12 +1977,33 @@ test('GTD palette archive advances and Undo or failure leaves the section intact
   const { flushUndoables } = await import('../utils/undoableAction.js');
   const original = useStore.getState();
   const archive = api.bulkArchive;
+  const getSections = api.getGtdSections;
   const rows = [1, 2, 3].map(n => ({ ...MESSAGE, id: `gtd-action-${n}`, message_id: `<gtd-action-${n}@example.com>`, uid: n, is_read: true }));
-  t.after(async () => { api.bulkArchive = archive; if (root) await React.act(async () => root.unmount()); root = null; ROUTES = {}; useStore.setState({ layout: original.layout, selectedMessageId: null, activeGtdTab: null, gtdSections: null, enabledPlugins: original.enabledPlugins, markReadBehavior: original.markReadBehavior, afterRemove: original.afterRemove, notifications: [] }); });
+  api.getGtdSections = async () => ({ sections: { todo: { threads: rows } } });
+  t.after(async () => { api.bulkArchive = archive; api.getGtdSections = getSections; if (root) await React.act(async () => root.unmount()); root = null; ROUTES = {}; useStore.setState({ layout: original.layout, selectedMessageId: null, activeGtdTab: null, gtdSections: null, enabledPlugins: original.enabledPlugins, markReadBehavior: original.markReadBehavior, afterRemove: original.afterRemove, notifications: [] }); });
   useStore.setState({ layout: 'superhuman', selectedMessageId: null, afterRemove: 'next', notifications: [], markReadBehavior: 'manual' });
   await mount({ rows: [MESSAGE], threadedView: false, accounts: [{ ...ACCOUNT, gtd_enabled: true }], pane: true });
   for (const row of rows) ROUTES[`/mail/messages/${row.id}`] = [200, row];
   await React.act(async () => useStore.setState({ enabledPlugins: ['gtd'], activeGtdTab: 'todo', gtdSections: { todo: { threads: rows } } }));
+  const getMessage = api.getMessage;
+  t.after(() => { api.getMessage = getMessage; });
+  for (const change of ['folder', 'reader']) {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    api.getMessage = getMessage;
+    await React.act(async () => { useStore.setState({ selectedFolder: 'INBOX' }); await new Promise(r => setTimeout(r, 10)); });
+    await React.act(async () => useStore.setState({ activeGtdTab: 'todo', gtdSections: { todo: { threads: rows } } }));
+    await React.act(async () => { container.querySelector('[data-gtd-rowid="gtd-action-2"]').click(); await new Promise(r => setTimeout(r, 10)); });
+    api.getMessage = async id => { await gate; return rows.find(row => row.id === id); };
+    await React.act(async () => shortcutBus.emit('readerArchive'));
+    await React.act(async () => useStore.setState(change === 'folder'
+      ? { selectedFolder: 'Archive', selectedMessageId: null }
+      : { selectedMessageId: MESSAGE.id }));
+    await React.act(async () => { release(); await new Promise(r => setTimeout(r, 10)); });
+    assert.equal(useStore.getState().selectedMessageId, change === 'folder' ? null : MESSAGE.id);
+    await React.act(async () => useStore.getState().notifications.find(n => n.title === 'message.archived.title').onUndo());
+  }
+  api.getMessage = getMessage;
   for (const mode of ['undo', 'failure']) {
     await React.act(async () => { container.querySelector('[data-gtd-rowid="gtd-action-2"]').click(); await new Promise(r => setTimeout(r, 10)); });
     assert.equal(useStore.getState().selectedMessageId, rows[1].id);
@@ -1984,7 +2011,7 @@ test('GTD palette archive advances and Undo or failure leaves the section intact
     await React.act(async () => { shortcutBus.emit('readerArchive'); await new Promise(r => setTimeout(r, 10)); });
     assert.equal(useStore.getState().selectedMessageId, rows[2].id);
     if (mode === 'undo') {
-      await React.act(async () => useStore.getState().notifications.findLast(n => n.title === 'message.archived.title').onUndo());
+      await React.act(async () => useStore.getState().notifications.find(n => n.title === 'message.archived.title').onUndo());
     } else {
       await React.act(async () => { flushUndoables(); await new Promise(r => setTimeout(r, 0)); });
       assert.ok(useStore.getState().notifications.some(n => n.title === 'message.archived.failTitle'));

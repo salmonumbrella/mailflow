@@ -1600,10 +1600,30 @@ function MailboxList() {
   const navigationScope = JSON.stringify([selectedAccountId, selectedFolder, activeCategory, unreadOnly, searchQuery, activeGtdTab, layout]);
   cursorContextRef.current = { rail, showGtdTab, searchFocused, lastViewedMessageId: lastViewedRowId, selectedMid, selectedAcct, navigationScope };
   const pendingNavigation = pendingGtdNavigationRef.current;
-  if (pendingNavigation && (pendingNavigation.scope !== navigationScope || !showGtdTab || !selectedMessageId
-    || (selectedMessageId !== pendingNavigation.origin && selectedMessageId !== pendingNavigation.rowId))) {
+  if (pendingNavigation && (pendingNavigation.scope !== navigationScope || !showGtdTab
+    || (!selectedMessageId && !pendingNavigation.allowCleared)
+    || (selectedMessageId && selectedMessageId !== pendingNavigation.origin
+      && (pendingNavigation.allowCleared || selectedMessageId !== pendingNavigation.rowId)))) {
     pendingGtdNavigationRef.current = null;
   }
+  const openGtdNavigation = (row, { allowCleared = false, origin } = {}) => {
+    const state = useStore.getState();
+    const pending = pendingGtdNavigationRef.current;
+    const intent = { rowId: row.id, origin: origin ?? pending?.origin ?? state.selectedMessageId,
+      allowCleared, scope: cursorContextRef.current.navigationScope,
+      storeScope: JSON.stringify([state.selectedAccountId, state.selectedFolder, state.searchQuery, state.activeGtdTab, state.layout]) };
+    pendingGtdNavigationRef.current = intent;
+    const clearIntent = () => {
+      if (pendingGtdNavigationRef.current === intent) pendingGtdNavigationRef.current = null;
+    };
+    const canCommit = () => {
+      const current = useStore.getState();
+      const scope = JSON.stringify([current.selectedAccountId, current.selectedFolder, current.searchQuery, current.activeGtdTab, current.layout]);
+      return pendingGtdNavigationRef.current === intent && cursorContextRef.current.navigationScope === intent.scope
+        && scope === intent.storeScope && (current.selectedMessageId === intent.origin || (allowCleared && current.selectedMessageId === null));
+    };
+    Promise.resolve(gtdOpenerRef.current?.(row, { canCommit })).then(clearIntent, clearIntent);
+  };
   useEffect(() => {
     if (cursorRef.current != null && !cursorRows.some(row => row.id === cursorRef.current)) {
       cursorRef.current = null;
@@ -2201,20 +2221,7 @@ function MailboxList() {
       if (index < 0 || !rows.length) return true;
       const row = rows[(index + direction + rows.length) % rows.length];
       if (showGtdTab && gtdOpenerRef.current) {
-        const state = getState();
-        const intent = { rowId: row.id, origin: pending?.origin ?? selectedMessageId, scope: navigationScope,
-          storeScope: JSON.stringify([state.selectedAccountId, state.selectedFolder, state.searchQuery, state.activeGtdTab, state.layout]) };
-        pendingGtdNavigationRef.current = intent;
-        const clearIntent = () => {
-          if (pendingGtdNavigationRef.current === intent) pendingGtdNavigationRef.current = null;
-        };
-        const canCommit = () => {
-          const state = getState();
-          const scope = JSON.stringify([state.selectedAccountId, state.selectedFolder, state.searchQuery, state.activeGtdTab, state.layout]);
-          return pendingGtdNavigationRef.current === intent && cursorContextRef.current.navigationScope === intent.scope
-            && scope === intent.storeScope && state.selectedMessageId === intent.origin;
-        };
-        Promise.resolve(gtdOpenerRef.current(row, { canCommit })).then(clearIntent, clearIntent);
+        openGtdNavigation(row, { origin: pending?.origin ?? selectedMessageId });
       } else if (!showGtdTab) rowOpenerRef.current?.(row);
       return true;
     };
@@ -2856,8 +2863,8 @@ function MailboxList() {
     handleSelect(row);
   };
   useEffect(() => registerRowOpener(row => rowOpenerRef.current?.(row), () => {
-    if (!cursorContextRef.current.showGtdTab) return null;
-    return { rows: cursorRowsRef.current, open: row => gtdOpenerRef.current?.(row) };
+    if (!cursorContextRef.current.rail || !cursorContextRef.current.showGtdTab || useStore.getState().layout !== 'superhuman') return null;
+    return { rows: cursorRowsRef.current, open: row => openGtdNavigation(row, { allowCleared: true, origin: useStore.getState().selectedMessageId }) };
   }), []);
 
   // Mark a message read when it is opened, honoring the manual/delay/instant setting.

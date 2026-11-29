@@ -9,7 +9,7 @@
 // already present via the build toolchain. react-i18next is stubbed because the component only
 // needs t() to return something; wiring a real i18n instance would test i18next, not this.
 
-import { test, describe, before, after } from 'node:test';
+import { test, describe, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -974,6 +974,13 @@ describe('Reply with AI in the toolbar', () => {
 // #572: the reading pane's own Delete and Archive open what takes the message's place, by the
 // afterRemove setting, instead of leaving "Select a message to read".
 describe('the next message opens after the pane removes the open one', () => {
+  afterEach(async () => {
+    await React.act(async () => {
+      for (const toast of useStore.getState().notifications) toast.onUndo?.();
+      useStore.setState({ notifications: [], pendingCounts: {} });
+      useStore.getState().setUnreadCounts(useStore.getState().serverUnreadCounts);
+    });
+  });
   const MSG_C = { ...MSG_A, id: 'c3', uid: 3, subject: 'Third' };
   // The desktop titles carry the shortcut, e.g. "message.archive (E)".
   const paneButton = title => [...document.querySelectorAll('button')].find(b => (b.getAttribute('title') || '').split(' (')[0] === title);
@@ -1001,7 +1008,7 @@ describe('the next message opens after the pane removes the open one', () => {
   // #630: the Undo put the message back into whatever list was showing by then.
   test('Undo of Archive puts the message back into its list, not into one opened since', async () => {
     const undoArchive = () => {
-      const toast = useStore.getState().notifications.findLast(n => n.title === 'message.archived.title');
+      const toast = useStore.getState().notifications.find(n => n.title === 'message.archived.title');
       toast.onUndo();
       useStore.getState().removeNotification(toast.id);
     };
@@ -1035,14 +1042,18 @@ describe('the badge after the pane deletes the last unread message', () => {
   const counts = (n, revision) => ({ byAccount: { acct: n }, snapshots: { acct: { revision, known: true, stale: false, observedAt: new Date().toISOString() } } });
 
   test('a count observed before the delete was sent does not bring the badge back to 1', async (t) => {
+    const originalCounts = useStore.getState();
     t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
     t.after(() => {
       // Cancel the delete still waiting out its undo window, and leave the toasts as they were.
       const toast = useStore.getState().notifications.find(n => n.title === 'messageList.deleted.title');
       toast?.onUndo();
       if (toast) useStore.getState().removeNotification(toast.id);
-      useStore.setState({ afterRemove: 'next' });
+      useStore.setState({ afterRemove: 'next', pendingCounts: {} });
+      useStore.getState().setUnreadCounts(originalCounts.serverUnreadCounts);
+      useStore.setState({ pendingCounts: originalCounts.pendingCounts, serverUnreadCounts: originalCounts.serverUnreadCounts, unreadCounts: originalCounts.unreadCounts });
     });
+    useStore.setState({ pendingCounts: {}, serverUnreadCounts: { total: 0, byAccount: {}, snapshots: {} } });
     const unread = { ...MSG_A, id: 'u701', uid: 701, subject: 'Last unread', is_read: false };
     useStore.setState({ afterRemove: 'list', searchQuery: '' });
     useStore.getState().setMessages([unread]);
@@ -1583,11 +1594,12 @@ test('palette archive restores the row and unread count when the provider fails 
   const originalArchive = api.bulkArchive;
   const original = useStore.getState();
   try {
-    for (const result of [new Error('provider failure'), { archived: [], noArchiveFolder: ['acct'] }]) {
+    for (const result of [new Error('provider failure'), { archived: [], noArchiveFolder: ['acct'] }, undefined]) {
       api.bulkArchive = async () => { if (result instanceof Error) throw result; return result; };
       const unread = { ...MSG_A, is_read: false };
       await React.act(async () => {
         useStore.setState({ layout: 'superhuman', selectedAccountId: 'acct', selectedFolder: 'INBOX', messages: [unread], selectedMessageId: unread.id, afterRemove: 'list', notifications: [] });
+        useStore.setState({ pendingCounts: {}, serverUnreadCounts: { total: 0, byAccount: {}, snapshots: {} } });
         useStore.getState().setUnreadCounts({ byAccount: { acct: 1 }, snapshots: {} });
         root.render(React.createElement(MessagePane));
       });
@@ -1596,6 +1608,14 @@ test('palette archive restores the row and unread count when the provider fails 
       await React.act(async () => { flushUndoables(); await new Promise(r => setTimeout(r, 0)); });
       assert.equal(useStore.getState().messages[0]?.id, unread.id);
       assert.equal(useStore.getState().unreadCounts.byAccount.acct, 1);
+      assert.equal(useStore.getState().notifications.filter(n => n.title === (result?.noArchiveFolder?.length ? 'message.archived.noFolderTitle' : 'message.archived.failTitle')).length, 1);
     }
-  } finally { api.bulkArchive = originalArchive; useStore.setState({ layout: original.layout, selectedMessageId: null, notifications: [] }); }
+  } finally {
+    api.bulkArchive = originalArchive;
+    await React.act(async () => {
+      useStore.setState({ pendingCounts: {} });
+      useStore.getState().setUnreadCounts(original.serverUnreadCounts);
+      useStore.setState({ layout: original.layout, selectedMessageId: null, notifications: [], pendingCounts: original.pendingCounts, serverUnreadCounts: original.serverUnreadCounts, unreadCounts: original.unreadCounts });
+    });
+  }
 });
