@@ -95,6 +95,17 @@ before(() => {
 
 after(async () => { await React.act(async () => root.unmount()); aiRuns.abortAll(); });
 
+test('reader snooze command targets the open message and opens its picker', async () => {
+  await React.act(async () => {
+    useStore.setState({ layout: 'superhuman', messages: [MSG_A, MSG_B], selectedMessageId: MSG_B.id });
+    root.render(React.createElement(MessagePane));
+  });
+  await React.act(async () => shortcutBus.emit('readerSnooze'));
+  assert.ok(document.body.textContent.includes('contextMenu.snooze.tomorrowMorning'));
+  assert.equal(useStore.getState().selectedMessageId, MSG_B.id);
+  await React.act(async () => useStore.setState({ layout: 'comfortable' }));
+});
+
 describe('MessagePane renders', () => {
   test('mounts with a message selected without throwing', async () => {
     useStore.getState().setSelectedMessage('a1');

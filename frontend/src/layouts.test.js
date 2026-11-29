@@ -30,9 +30,10 @@ describe('normalizeLayout', () => {
 
 // #596: List first is a full-width list with no reading pane beside it.
 describe('List first', () => {
-  it('is a preset of its own, the only one marked list first', () => {
+  it('shares full-width behavior with Superhuman', () => {
     assert.equal(normalizeLayout('list'), 'list');
-    assert.deepEqual(Object.keys(LAYOUTS).filter(k => LAYOUTS[k].listFirst), ['list']);
+    assert.equal(LAYOUTS.list.listFirst, true);
+    assert.equal(LAYOUTS.superhuman.listFirst, true);
     assert.equal(LAYOUTS.list.listWidth, null, 'no fixed list width: the list takes the content area');
   });
 });
@@ -56,4 +57,13 @@ it('applies the normalized layout as a root CSS hook', () => {
     if (previous === undefined) delete globalThis.document;
     else globalThis.document = previous;
   }
+});
+
+describe('Superhuman', () => {
+  it('uses the shared inline rows and a rail without changing the default', () => {
+    assert.equal(DEFAULT_LAYOUT, 'comfortable');
+    assert.equal(LAYOUTS.superhuman.listFirst, true);
+    assert.equal(LAYOUTS.superhuman.inlineRows, true);
+    assert.equal(LAYOUTS.superhuman.rail, true);
+  });
 });

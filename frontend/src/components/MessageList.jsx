@@ -36,7 +36,7 @@ import {
 } from '../utils/gtd.js';
 import { formatDate, formatDateTime, formatSnoozeUntil } from '../utils/formatDate.js';
 import { SNOOZED_FOLDER, unsnooze, changeSnooze, refreshCounts } from '../utils/snoozeActions.js';
-import { advanceSelectionAfterRemoval, registerRowOpener } from '../utils/listSelection.js';
+import { advanceSelectionAfterRemoval, registerRowOpener, openListedRow } from '../utils/listSelection.js';
 import { pickMessageReplyAlias, resolveReplyRecipients, openReplyFromMessage, openForwardFromMessage, openForwardAsAttachmentFromMessage } from '../utils/composeFromMessage.js';
 import { selectedMessage, markMessageUnread } from '../utils/messageHotkeys.js';
 import { cancelScheduledMarkRead, cancelScheduledMarkReadFor, scheduleMarkReadTimer } from '../utils/markRead.js';
@@ -235,6 +235,10 @@ function MailboxList() {
   const undoBarHost = useUndoBarHost();
 
   const currentLayout = LAYOUTS[normalizeLayout(layout)];
+  const rail = !isMobile && Boolean(currentLayout.rail);
+  const [cursorId, setCursorId] = useState(null);
+  const cursorRef = useRef(null);
+  const gtdOpenerRef = useRef(null);
   const isColumn = currentLayout.direction === 'column';
   const listFirst = useListFirst();
   // List first has no fixed width (null): it is the widest list, not a narrow one.
@@ -347,6 +351,8 @@ function MailboxList() {
   // While a GTD tab is selected the list body shows that section instead of the
   // folder listing. Same visibility envelope as the tab strip (INBOX, no search).
   const showGtdTab = gtdActive && !!activeGtdTab && selectedFolder === 'INBOX' && !searchQuery.trim();
+  useEffect(() => { setCursorId(null); cursorRef.current = null; },
+    [selectedAccountId, selectedFolder, activeCategory, unreadOnly, searchQuery, activeGtdTab, layout]);
   const sortable = isSortableList({ accountId: selectedAccountId, folder: selectedFolder, searchQuery, gtdTab: showGtdTab });
   // Unread badge per GTD tab, from the shared sections store (Waiting merged).
   const gtdTabUnread = (() => {
@@ -1576,6 +1582,20 @@ function MailboxList() {
     }
     return results;
   })();
+  const cursorRows = useMemo(() => showGtdTab
+    ? (buildGtdDisplaySections(gtdSections).find(section => section.key === activeGtdTab)?.threads || [])
+    : displayMessages, [showGtdTab, gtdSections, activeGtdTab, displayMessages]);
+  const cursorRowsRef = useRef([]);
+  cursorRowsRef.current = cursorRows;
+  const cursorContextRef = useRef({});
+  cursorContextRef.current = { rail, showGtdTab, searchFocused, lastViewedMessageId };
+  useEffect(() => {
+    if (cursorRef.current != null && !cursorRows.some(row => row.id === cursorRef.current)) {
+      cursorRef.current = null;
+      setCursorId(null);
+    }
+  }, [cursorRows]);
+
   // Keep scRef in sync so scheduleDelete can read displayMessages without a stale closure
   scRef.current.displayMessages = displayMessages;
   // Same reason for the drag source: dragstart is synchronous and handleRowDragStart is
@@ -2140,7 +2160,21 @@ function MailboxList() {
       }
     };
 
+    const moveCursor = (direction) => {
+      const { rail, searchFocused, lastViewedMessageId } = cursorContextRef.current;
+      if (!rail || getState().selectedMessageId || searchFocused) return false;
+      const rows = cursorRowsRef.current;
+      if (!rows.length) return true;
+      const current = cursorRef.current ?? lastViewedMessageId;
+      const index = rows.findIndex(row => row.id === current);
+      const next = index < 0 ? (direction > 0 ? 0 : rows.length - 1)
+        : (index + direction + rows.length) % rows.length;
+      cursorRef.current = rows[next].id;
+      setCursorId(rows[next].id);
+      return true;
+    };
     const onNext = () => {
+      if (moveCursor(1)) return;
       const { messages, searchResults, searchQuery, selectedMessageId } = getState();
       const pool = searchQuery.trim() ? searchResults : messages;
       if (!pool.length) return;
@@ -2151,6 +2185,7 @@ function MailboxList() {
     };
 
     const onPrev = () => {
+      if (moveCursor(-1)) return;
       const { messages, searchResults, searchQuery, selectedMessageId } = getState();
       const pool = searchQuery.trim() ? searchResults : messages;
       if (!pool.length) return;
@@ -2161,6 +2196,16 @@ function MailboxList() {
     };
 
     const onOpen = () => {
+      const context = cursorContextRef.current;
+      if (context.rail && !getState().selectedMessageId) {
+        if (context.searchFocused) return;
+        const row = cursorRowsRef.current.find(item => item.id === cursorRef.current) || cursorRowsRef.current[0];
+        if (row) {
+          if (context.showGtdTab) gtdOpenerRef.current?.(row);
+          else openListedRow(row);
+        }
+        return;
+      }
       const { messages, selectedMessageId } = getState();
       if (selectedMessageId || !messages.length) return;
       selectListedMessage(useStore, messages[0].id);
@@ -2341,10 +2386,11 @@ function MailboxList() {
   // Scroll the selected message row into view whenever selection changes.
   // block:'nearest' is a no-op when the row is already visible, so mouse clicks don't cause jumps.
   useEffect(() => {
-    if (!selectedMessageId || !listRef.current) return;
-    const row = listRef.current.querySelector(`[data-msgid="${selectedMessageId}"]`);
+    const targetId = selectedMessageId || (rail ? cursorId : null);
+    if (!targetId || !listRef.current) return;
+    const row = listRef.current.querySelector(`[data-msgid="${targetId}"]`);
     row?.scrollIntoView({ block: 'nearest' });
-  }, [selectedMessageId]);
+  }, [selectedMessageId, cursorId, rail]);
 
   // #440 hover-cluster extras. Archive rides the context-action path, which already
   // carries the undo toast; snooze opens the existing context menu directly in its
@@ -3757,7 +3803,7 @@ function MailboxList() {
             opacity: staleSearchRows ? 0.5 : 1, transition: 'opacity 0.15s',
           }}
         >
-          {showGtdTab ? <GtdTabList /> : (<>
+          {showGtdTab ? <GtdTabList cursorId={rail ? cursorId : null} openerRef={gtdOpenerRef} /> : (<>
           {/* Pull-to-refresh indicator */}
           {isMobile && (
             <div style={{
@@ -4304,7 +4350,7 @@ function MailboxList() {
                 selectedMessageId={selectedMessageId}
                 selectedMid={selectedMid}
                 selectedAcct={selectedAcct}
-                lastViewedMessageId={lastViewedMessageId}
+                lastViewedMessageId={rail ? cursorId : lastViewedMessageId}
                 showAccount={false} /* No per-account dot on unified rows: it added noise beside the unread indicator; the account is visible in the message pane header. */
                 isNarrow={isNarrow}
                 onThreadClick={() => handleThreadClick(message)}
@@ -4350,7 +4396,7 @@ function MailboxList() {
                 key={message.id}
                 message={message}
                 selected={isSelectedRow(message, selectedMessageId, selectedMid, selectedAcct)}
-                lastViewed={lastViewedMessageId === message.id && selectedMessageId !== message.id}
+                lastViewed={(rail ? cursorId : lastViewedMessageId) === message.id && selectedMessageId !== message.id}
                 isChecked={selectedIds.has(message.id)}
                 selectionMode={selectionMode}
                 showAccount={false} /* No per-account dot on unified rows: it added noise beside the unread indicator; the account is visible in the message pane header. */

@@ -130,6 +130,23 @@ const draggableIn = (msgid) => {
   return row.querySelector('[draggable]');
 };
 
+test('Superhuman cursor moves without opening or reading and opens the highlighted row', async () => {
+  const rows = [MESSAGE, { ...MESSAGE, id: 'msg-cursor-2', uid: 2, message_id: '<m2@example.com>' }];
+  useStore.setState({ layout: 'superhuman', selectedMessageId: null, lastViewedMessageId: null });
+  await mount({ rows, threadedView: false });
+  CALLS = [];
+  await React.act(async () => { shortcutBus.emit('nextMessage'); shortcutBus.emit('nextMessage'); });
+  assert.equal(useStore.getState().selectedMessageId, null);
+  assert.equal(useStore.getState().lastViewedMessageId, null);
+  assert.equal(useStore.getState().messages[1].is_read, false);
+  assert.equal(CALLS.filter(c => /bulk-read|\/body|\/thread/.test(c.path)).length, 0);
+  await React.act(async () => { shortcutBus.emit('openMessage'); });
+  assert.equal(useStore.getState().selectedMessageId, 'msg-cursor-2');
+  await React.act(async () => root.unmount());
+  root = null;
+  useStore.setState({ layout: 'comfortable', selectedMessageId: null });
+});
+
 describe('MessageList — drag source (#130)', () => {
   test('an ordinary message row is draggable', async () => {
     await mount({ rows: [MESSAGE], threadedView: false });

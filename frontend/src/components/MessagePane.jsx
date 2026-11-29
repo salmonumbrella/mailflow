@@ -8,6 +8,7 @@ import { formatMessageDateTime } from '../utils/formatDate.js';
 import { shortcutBus } from '../utils/shortcutBus.js';
 import { canHandlePaneShortcut } from '../utils/shortcutApplicability.js';
 import { useMobile } from '../hooks/useMobile.js';
+import { LAYOUTS } from '../layouts.js';
 import { useListFirst } from '../hooks/useListFirst.js';
 import { closeOpenMessage } from '../utils/closeMessage.js';
 import { useSwipeBack } from '../hooks/useSwipeBack.js';
@@ -39,7 +40,7 @@ import { useAiActions } from '../hooks/useAiActions.js';
 import AttachmentStrip from './AttachmentStrip.jsx';
 import {
   ActionBtn, MessageTools, ReplySplitButton, RemoteImagesNotice, UnsubscribeNotice, TOUCH_MIN,
-  AiReplyIcon, ForwardIcon, ArchiveIcon, MoveIcon, SpamIcon, HamIcon, TodoistIcon, ReadStateIcon, HeadersIcon,
+  AiReplyIcon, ForwardIcon, ArchiveIcon, MoveIcon, SnoozeIcon, SpamIcon, HamIcon, TodoistIcon, ReadStateIcon, HeadersIcon,
   DownloadIcon, PrintIcon, DarkToggleIcon, StarIcon, TrashIcon, useShortcutTitle,
 } from './MessageActions.jsx';
 const USE_DIV_RENDER = import.meta.env.VITE_EMAIL_DIV_RENDER === 'true';
@@ -267,6 +268,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
   const imagesRequestedRef = useRef(new Set());
   // Ref holding the latest pane action handlers so shortcut subscriptions ([] deps) never go stale
   const paneActionsRef = useRef({});
+  const snoozeButtonRef = useRef(null);
   const emailScaleRef = useRef(1); // scale applied to wide emails that resist CSS reflow
 
   const getPaneSelectionText = useCallback(() => {
@@ -637,6 +639,11 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
 
   // Keep pane action refs current every render
   paneActionsRef.current = {
+    archive: () => handleArchive(),
+    snooze: () => {
+      const rect = snoozeButtonRef.current?.getBoundingClientRect();
+      if (rect && message) setContextMenu({ x: rect.left, y: rect.bottom + 4, message, defaultSnoozeView: true });
+    },
     reply:      () => handleReply(defaultReplyAll),
     replyAll:   () => handleReply(true),
     toggleStar: handleStarToggle,
@@ -656,6 +663,8 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
   // Registered once ([] deps); live state is accessed through paneActionsRef.
   useEffect(() => {
     const active = () => canHandlePaneShortcut(windowMessageId, useStore.getState());
+    const onReaderArchive = () => { if (active()) paneActionsRef.current.archive(); };
+    const onReaderSnooze = () => { if (active()) paneActionsRef.current.snooze(); };
     const onReply        = () => { if (active()) paneActionsRef.current.reply(); };
     const onReplyAll     = () => { if (active()) paneActionsRef.current.replyAll(); };
     const onToggleStar   = () => { if (active()) paneActionsRef.current.toggleStar(); };
@@ -668,6 +677,8 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
       autoMarkReadTimerRef.current = null;
     };
 
+    shortcutBus.on('readerArchive', onReaderArchive);
+    shortcutBus.on('readerSnooze', onReaderSnooze);
     shortcutBus.on('reply',         onReply);
     shortcutBus.on('replyAll',      onReplyAll);
     shortcutBus.on('toggleStar',    onToggleStar);
@@ -677,6 +688,8 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
     shortcutBus.on('markUnread', onExplicitUnread);
 
     return () => {
+      shortcutBus.off('readerArchive', onReaderArchive);
+      shortcutBus.off('readerSnooze', onReaderSnooze);
       shortcutBus.off('reply',         onReply);
       shortcutBus.off('replyAll',      onReplyAll);
       shortcutBus.off('toggleStar',    onToggleStar);
@@ -1446,6 +1459,8 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
           <ArchiveIcon />
         </ActionBtn>
 
+        {LAYOUTS[useStore.getState().layout]?.rail && !isMobile && <ActionBtn btnRef={snoozeButtonRef} onClick={() => paneActionsRef.current.snooze()} label={t('contextMenu.snooze.label')}><SnoozeIcon /></ActionBtn>}
+
         {/* Move to folder */}
         <div style={{ position: 'relative', display: 'flex', ...(isMobile ? { minWidth: TOUCH_MIN } : {}) }} ref={moveBtnRef}>
           <ActionBtn onClick={handleOpenMovePicker} label={t('contextMenu.moveToFolder')} touch={isMobile} popup expanded={showMovePicker}>
@@ -2104,6 +2119,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
           y={contextMenu.y}
           message={contextMenu.message}
           variant="messagePane"
+          defaultSnoozeView={contextMenu.defaultSnoozeView}
           selectedText={getPaneSelectionText()}
           onClose={() => setContextMenu(null)}
           onAction={handlePaneContextAction}

@@ -4,6 +4,8 @@ import { useStore } from '../store/index.js';
 import { useMobile } from '../hooks/useMobile.js';
 import { THEMES } from '../themes.js';
 import { api } from '../utils/api.js';
+import { LAYOUTS } from '../layouts.js';
+import { shortcutBus } from '../utils/shortcutBus.js';
 import { labelPickerOptions, pickerNavigationDirection, executeLabelChoice } from '../utils/labelPicker.js';
 
 const THEME_NAMES = Object.keys(THEMES);
@@ -67,7 +69,7 @@ export default function CommandPalette({ open, onClose, labelPickerMessage = nul
   const { t } = useTranslation();
   const isMobile = useMobile();
   const { openCompose, setSelectedAccount, setShowAdmin, setAdminTab, theme, setTheme,
-    accounts, folders, addNotification } = useStore();
+    accounts, folders, addNotification, layout, selectedMessageId, notifications } = useStore();
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const [listScrolled, setListScrolled] = useState(false);
@@ -86,6 +88,15 @@ export default function CommandPalette({ open, onClose, labelPickerMessage = nul
           { getThread: api.getThread, copyMessage: api.copyMessage }),
       }))
     : buildActions({ t, openCompose, setSelectedAccount, setShowAdmin, setAdminTab, theme, setTheme, accounts });
+
+  if (!labelPickerMessage && !isMobile && LAYOUTS[layout]?.rail) {
+    const commands = selectedMessageId ? [
+      ['readerArchive', 'message.archive'], ['readerSnooze', 'contextMenu.snooze.label'],
+      ['reply', 'message.reply'], ['replyAll', 'message.replyAll'],
+    ] : [];
+    if (notifications.some(n => typeof n.onUndo === 'function')) commands.push(['undoAction', 'common.undo']);
+    actions.unshift(...commands.map(([id, key]) => ({ id, label: t(key), icon: <span style={{ width: 15 }} />, run: () => shortcutBus.emit(id) })));
+  }
 
   const filtered = query.trim()
     ? actions.filter(a => a.label.toLowerCase().includes(query.toLowerCase()))

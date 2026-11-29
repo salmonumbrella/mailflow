@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore, selectSelectedMessageMid, selectSelectedMessageAccountId } from '../store/index.js';
 import { buildGtdDisplaySections, isSelectedRow } from '../utils/gtd.js';
 import { useGtdTriage } from '../hooks/useGtdTriage.js';
+import { rememberGtdRailSelection } from '../utils/gtdHotkeys.js';
 import GtdTriageRow from './GtdTriageRow.jsx';
 import ContextMenu from './ContextMenu.jsx';
 
@@ -12,7 +13,7 @@ import ContextMenu from './ContextMenu.jsx';
 // driving selectedFolder into a label folder. Its rows carry the same triage
 // affordances as the inbox and sidebar rows — hover quick actions and a right-click
 // menu — via the shared useGtdTriage hook, so this surface is full triage, not browse-only.
-export default function GtdTabList() {
+export default function GtdTabList({ cursorId = null, openerRef }) {
   const { t } = useTranslation();
   const activeGtdTab = useStore(s => s.activeGtdTab);
   const gtdSections = useStore(s => s.gtdSections);
@@ -22,6 +23,8 @@ export default function GtdTabList() {
   const hoverQuickActions = useStore(s => s.hoverQuickActions);
 
   const { contextMenu, setContextMenu, handleGtdAction, openRow, rowActions } = useGtdTriage();
+
+  if (openerRef) openerRef.current = row => { rememberGtdRailSelection(row, activeGtdTab); openRow(row); };
 
   const section = buildGtdDisplaySections(gtdSections).find(s => s.key === activeGtdTab);
   const threads = section?.threads || [];
@@ -44,7 +47,8 @@ export default function GtdTabList() {
           thread={thread}
           sectionKey={activeGtdTab}
           variant="list"
-          selected={isSelectedRow(thread, selectedMessageId, selectedMid, selectedAcct)}
+          selected={cursorId === thread.id || isSelectedRow(thread, selectedMessageId, selectedMid, selectedAcct)}
+          cursor={cursorId != null && cursorId === thread.id}
           onOpen={() => openRow(thread)}
           rowActions={rowActions}
           hoverQuickActions={hoverQuickActions}

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../utils/api.js';
 import { useMobile } from '../hooks/useMobile.js';
+import { shortcutBus } from '../utils/shortcutBus.js';
+import { canHandlePaneShortcut } from '../utils/shortcutApplicability.js';
 import { useListFirst } from '../hooks/useListFirst.js';
 import { closeOpenMessage } from '../utils/closeMessage.js';
 import { useStore } from '../store/index.js';
@@ -76,6 +78,8 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
   // { x, y, view, message } — the move and snooze pickers are ContextMenu's, opened straight
   // into the relevant sub-view rather than reimplemented here. message is the copy they open on.
   const [picker, setPicker] = useState(null);
+  const snoozeButtonRef = useRef(null);
+  const readerActionsRef = useRef({});
   const [openedOnNewest, setOpenedOnNewest] = useState(null);
   // The conversation the cards on screen belong to, set when its fetch lands (the stack's key).
   const [loadedConversation, setLoadedConversation] = useState(null);
@@ -275,6 +279,18 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
     setPicker({ x: rect.left, y: rect.bottom + 4, view, message: pickerMessage });
   };
 
+  readerActionsRef.current = {
+    archive: () => runAction('archive', archiveThread),
+    snooze: () => { if (snoozeButtonRef.current) openPicker({ currentTarget: snoozeButtonRef.current }, 'snooze'); },
+  };
+  useEffect(() => {
+    const archive = () => { if (canHandlePaneShortcut(null, useStore.getState())) readerActionsRef.current.archive(); };
+    const snooze = () => { if (canHandlePaneShortcut(null, useStore.getState())) readerActionsRef.current.snooze(); };
+    shortcutBus.on('readerArchive', archive);
+    shortcutBus.on('readerSnooze', snooze);
+    return () => { shortcutBus.off('readerArchive', archive); shortcutBus.off('readerSnooze', snooze); };
+  }, []);
+
   // Every branch that returns from here fills the reading area, for the same flex reason
   // as the stack below: a bare div would collapse to the width of its own text.
   const fill = { flex: 1, minWidth: 0, height: '100%', background: 'var(--bg-primary)' };
@@ -356,7 +372,7 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
         <ActionBtn onClick={e => openPicker(e, 'move')} label={t('contextMenu.moveToFolder')} touch={isMobile} popup expanded={picker?.view === 'move'}>
           <MoveIcon />
         </ActionBtn>
-        <ActionBtn onClick={e => openPicker(e, 'snooze')} label={t('contextMenu.snooze.label')} touch={isMobile} popup expanded={picker?.view === 'snooze'}>
+        <ActionBtn btnRef={snoozeButtonRef} onClick={e => openPicker(e, 'snooze')} label={t('contextMenu.snooze.label')} touch={isMobile} popup expanded={picker?.view === 'snooze'}>
           <SnoozeIcon />
         </ActionBtn>
         {!hasBackBar && headerMessage && <PluginSlot name="message-header-meta" ctx={headerContext} />}

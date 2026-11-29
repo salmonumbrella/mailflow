@@ -66,10 +66,13 @@ export function adjacentRow(direction, threadId = null) {
 
 // Opens that row exactly as a click does (registerRowOpener above): marked read by the reader's
 // setting, its body warmed, a conversation opened as one. False when there is none that way.
-export function openAdjacentRow(direction, threadId = null) {
-  const row = adjacentRow(direction, threadId);
+export function openListedRow(row) {
   if (!row) return false;
   if (openRow) openRow(row);
   else selectListedMessage(useStore, row.id);
   return true;
+}
+
+export function openAdjacentRow(direction, threadId = null) {
+  return openListedRow(adjacentRow(direction, threadId));
 }
