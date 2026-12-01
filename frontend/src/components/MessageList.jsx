@@ -42,7 +42,7 @@ import { SNOOZED_FOLDER, unsnooze, changeSnooze, refreshCounts } from '../utils/
 import { advanceSelectionAfterRemoval, registerRowOpener } from '../utils/listSelection.js';
 import { pickMessageReplyAlias, resolveReplyRecipients, openReplyFromMessage, openForwardFromMessage, openForwardAsAttachmentFromMessage } from '../utils/composeFromMessage.js';
 import { selectedMessage, markMessageUnread } from '../utils/messageHotkeys.js';
-import { applyMarkRead, cancelScheduledMarkRead, cancelScheduledMarkReadFor, scheduleMarkReadTimer } from '../utils/markRead.js';
+import { cancelScheduledMarkRead, cancelScheduledMarkReadFor, scheduleMarkReadTimer } from '../utils/markRead.js';
 import { saveSenderCategory } from '../utils/senderCategory.js';
 import SenderAvatarImage from './SenderAvatarImage.jsx';
 import FolderPathLabel from './FolderPathLabel.jsx';
@@ -2904,22 +2904,10 @@ function MailboxList({ searchTarget }) {
     cancelScheduledMarkRead(autoMarkReadTimerRef.current);
     autoMarkReadTimerRef.current = null;
     if (markReadBehavior === 'manual') return;
-    const othersUnread = listOrder.unreadFirst && isThreadListRow(message) && Number.parseInt(message.unread_count, 10) > (message.is_read ? 0 : 1);
-    if (message.is_read && !othersUnread) return;
+    if (message.is_read) return;
     const prevUnread = message.unread_count;
     const doMarkRead = () => {
-      let representativeRead = true;
-      updateMessage(message.id, { is_read: true, unread_count: listOrder.unreadFirst ? Math.max(0, (Number(prevUnread) || 0) - (message.is_read ? 0 : 1)) : 0 });
-      if (othersUnread) {
-        resolveMessagesForThreadAction(message).then(msgs => {
-          // Cache the scoped members so the store recomputes the row's aggregate on
-          // each optimistic read and rollback, including a failed sibling.
-          const tid = message.thread_id || message.id;
-          setThreadMessages(tid, msgs.map(m => m.id === message.id ? { ...m, is_read: representativeRead } : m));
-          msgs.filter(m => m.id !== message.id && !m.is_read).forEach(m => applyMarkRead(m));
-        }).catch(e => console.error('Failed to load the conversation to mark it read:', e.message));
-      }
-      if (message.is_read) return;
+      updateMessage(message.id, listOrder.unreadFirst ? { is_read: true } : { is_read: true, unread_count: 0 });
       decrementUnread(message.account_id, inboxShare(message));
       adjustCategoryCount(message.category, -inboxShare(message));
       const token = setPending(message.id, message.account_id);
@@ -2929,9 +2917,7 @@ function MailboxList({ searchTarget }) {
         .catch(e => {
           console.error('markRead failed:', e.message);
           if (!failMarkRead(message.id, token)) return;
-          representativeRead = false;
-          const row = useStore.getState().messages.find(item => item.id === message.id);
-          updateMessage(message.id, { is_read: false, unread_count: listOrder.unreadFirst ? (Number(row?.unread_count) || 0) + 1 : prevUnread });
+          updateMessage(message.id, listOrder.unreadFirst ? { is_read: false } : { is_read: false, unread_count: prevUnread });
           incrementUnread(message.account_id, inboxShare(message));
           adjustCategoryCount(message.category, inboxShare(message));
         });
