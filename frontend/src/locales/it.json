@@ -1362,7 +1362,7 @@
       "autoOpenReplyDrafts": "Apri automaticamente le risposte salvate quando selezioni i messaggi in arrivo",
       "title": "Elenco messaggi",
       "senderFavicons": "Favicon dei mittenti",
-      "senderFaviconsDesc": "Mostra le icone dei siti web per i mittenti senza foto del contatto. A Twenty Icons viene inviato solo il dominio del mittente, mai l'indirizzo email completo.",
+      "senderFaviconsDesc": "Mostra le icone dei siti web per i mittenti senza foto del contatto. A Twenty Icons viene inviato solo il dominio del mittente, mai l'indirizzo email completo. Per i messaggi il cui dominio del mittente supera DMARC, il server MailFlow cerca anche in background il record BIMI del dominio e scarica il logo dall'URL che pubblica.",
       "senderFaviconsSaveError": "Impossibile salvare l'impostazione delle favicon dei mittenti.",
       "scrollingMode": "Modalità di scorrimento",
       "infiniteScroll": "Scorrimento infinito",

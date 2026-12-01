@@ -1360,7 +1360,7 @@
     },
     "messageList": {
       "autoOpenReplyDrafts": "받은편지함 메시지를 선택할 때 저장된 답장 자동으로 열기",
-      "senderFaviconsDesc": "연락처 사진이 없는 발신자의 웹사이트 아이콘을 표시합니다. 전체 이메일 주소가 아닌 발신자의 도메인만 Twenty Icons로 전송됩니다.",
+      "senderFaviconsDesc": "연락처 사진이 없는 발신자의 웹사이트 아이콘을 표시합니다. 전체 이메일 주소가 아닌 발신자의 도메인만 Twenty Icons로 전송됩니다. 발신자 도메인이 DMARC를 통과한 메일의 경우 MailFlow 서버가 백그라운드에서 해당 도메인의 BIMI 레코드도 조회하고, 도메인이 게시한 URL에서 로고를 가져옵니다.",
       "title": "메시지 목록",
       "senderFavicons": "발신자 파비콘",
       "senderFaviconsSaveError": "발신자 파비콘 설정을 저장할 수 없습니다.",

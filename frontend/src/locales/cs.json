@@ -1700,7 +1700,7 @@
       "autoOpenReplyDrafts": "Automaticky otevírat uložené odpovědi při výběru zpráv v doručené poště",
       "title": "Seznam zpráv",
       "senderFavicons": "Ikony webů odesílatelů",
-      "senderFaviconsDesc": "Zobrazovat ikony webů u odesílatelů bez fotografie kontaktu. Službě Twenty Icons se odesílá pouze doména odesílatele, nikdy celá e-mailová adresa.",
+      "senderFaviconsDesc": "Zobrazovat ikony webů u odesílatelů bez fotografie kontaktu. Službě Twenty Icons se odesílá pouze doména odesílatele, nikdy celá e-mailová adresa. U pošty, jejíž doména odesílatele projde kontrolou DMARC, server MailFlow navíc na pozadí vyhledá záznam BIMI domény a stáhne logo z adresy URL, kterou doména zveřejňuje.",
       "senderFaviconsSaveError": "Nastavení ikon odesílatelů se nepodařilo uložit.",
       "scrollingMode": "Režim posouvání",
       "infiniteScroll": "Nekonečné posouvání",

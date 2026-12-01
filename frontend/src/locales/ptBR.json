@@ -1362,7 +1362,7 @@
       "autoOpenReplyDrafts": "Abrir automaticamente as respostas salvas ao selecionar mensagens na caixa de entrada",
       "title": "Lista de mensagens",
       "senderFavicons": "Favicons dos remetentes",
-      "senderFaviconsDesc": "Mostrar ícones de sites para remetentes sem foto de contato. Apenas o domínio do remetente, nunca o endereço de e-mail completo, é enviado ao Twenty Icons.",
+      "senderFaviconsDesc": "Mostrar ícones de sites para remetentes sem foto de contato. Apenas o domínio do remetente, nunca o endereço de e-mail completo, é enviado ao Twenty Icons. Para e-mails cujo domínio do remetente passa no DMARC, o servidor do MailFlow também consulta em segundo plano o registro BIMI do domínio e baixa o logotipo da URL que ele publica.",
       "senderFaviconsSaveError": "Não foi possível salvar a configuração de favicons dos remetentes.",
       "scrollingMode": "Modo de rolagem",
       "infiniteScroll": "Rolagem infinita",

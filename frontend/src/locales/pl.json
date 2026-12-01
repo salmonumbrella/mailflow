@@ -1380,7 +1380,7 @@
       "autoOpenReplyDrafts": "Automatycznie otwieraj zapisane odpowiedzi po wybraniu wiadomości w skrzynce odbiorczej",
       "title": "Lista wiadomości",
       "senderFavicons": "Ikony witryn nadawców",
-      "senderFaviconsDesc": "Pokazuj ikony witryn nadawców bez zdjęcia kontaktu. Do pobrania ikony wysyłana jest tylko domena nadawcy, nigdy jego pełny adres e-mail.",
+      "senderFaviconsDesc": "Pokazuj ikony witryn nadawców bez zdjęcia kontaktu. Do pobrania ikony wysyłana jest tylko domena nadawcy, nigdy jego pełny adres e-mail. W przypadku poczty, której domena nadawcy przechodzi weryfikację DMARC, serwer MailFlow dodatkowo w tle sprawdza rekord BIMI domeny i pobiera logo z opublikowanego przez nią adresu URL.",
       "senderFaviconsSaveError": "Nie udało się zapisać ustawienia ikony nadawcy.",
       "scrollingMode": "Tryb przewijania",
       "infiniteScroll": "Przewijanie ciągłe",
