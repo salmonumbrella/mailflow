@@ -177,13 +177,6 @@ function allFolderSearchSkips(folder, path) {
   return name.includes('trash') || name.includes('deleted');
 }
 
-function refreshUnreadFirst() {
-  const state = useStore.getState();
-  if (effectiveListOrder(state.listSort, state.selectedAccountId, state.selectedFolder, state.layout).unreadFirst) {
-    window.dispatchEvent(new CustomEvent('mailflow:refresh'));
-  }
-}
-
 function MailboxList({ searchTarget }) {
   const { t } = useTranslation();
   const uiScale = useUiScale();
@@ -309,6 +302,8 @@ function MailboxList({ searchTarget }) {
   const searchInputRef = useRef(null); // for focusSearch shortcut
   const pendingDeleteTimers = useRef(new Map()); // id/thread key -> pending delete metadata
   const recentMessageOpenUntilRef = useRef(0);
+  const openUnreadRef = useRef({ id: null, unread: false });
+  const retainedUnreadRef = useRef(null);
   const deferredRefreshTimerRef = useRef(null);
   // When each folder was last pulled from IMAP, keyed by account+folder. Drives the
   // interval in shouldSyncFolder, which is what stops an on-open sync looping against the
@@ -538,6 +533,7 @@ function MailboxList({ searchTarget }) {
       if (listHeld) {
         listGenRef.current += 1;
         refreshRequestRef.current.invalidate();
+        retainedUnreadRef.current = null;
         setMessages([]);
         setMessagesTotal(0);
         setMessagesOffset(0);
@@ -565,6 +561,7 @@ function MailboxList({ searchTarget }) {
           (data) => {
             if (cancelled) return;
             setMessagesTotal(data.total);
+            retainedUnreadRef.current = null;
             setMessages(applyReadGuard(data.messages));
             setMessagesOffset(data.messages.length);
             setHasMoreMessages(hasMoreRows({ fetched: data.messages.length, limit: pageSize, offset: 0, total: data.total }));
@@ -624,6 +621,7 @@ function MailboxList({ searchTarget }) {
       if (selectedFolder === 'INBOX' && (categorizationEnabled || selectedAccount?.categorization_enabled)) params.category = activeCategory;
       const data = await api.getMessages(params);
       if (listGenRef.current !== gen) return;
+      if (retainedUnreadRef.current && data.messages.some(m => m.id === retainedUnreadRef.current)) retainedUnreadRef.current = null;
       appendMessages(applyReadGuard(data.messages));
       setMessagesOffset(currentOffset + data.messages.length);
       setHasMoreMessages(hasMoreRows({ fetched: data.messages.length, limit: pageSize, offset: currentOffset, total: data.total }));
@@ -668,8 +666,12 @@ function MailboxList({ searchTarget }) {
             const activeId = useStore.getState().selectedMessageId;
             if ((unreadOnly || (listOrder.unreadFirst && openUnreadRef.current.id === activeId && openUnreadRef.current.unread)) && activeId && !msgs.some(m => m.id === activeId)) {
               const kept = useStore.getState().messages.find(m => m.id === activeId);
-              if (kept) msgs = [kept, ...msgs];
+              if (kept) {
+                msgs = [kept, ...msgs];
+                if (!unreadOnly) retainedUnreadRef.current = activeId;
+              }
             }
+            if (retainedUnreadRef.current && data.messages.some(m => m.id === retainedUnreadRef.current)) retainedUnreadRef.current = null;
             setMessages(msgs);
             if (sm === 'paginated') {
               setHasMoreMessages(false);
@@ -712,9 +714,12 @@ function MailboxList({ searchTarget }) {
         }
       }
     };
+    const onReadCommitted = () => { if (listOrder.unreadFirst) handler(); };
     window.addEventListener('mailflow:refresh', handler);
+    window.addEventListener('mailflow:read-committed', onReadCommitted);
     return () => {
       window.removeEventListener('mailflow:refresh', handler);
+      window.removeEventListener('mailflow:read-committed', onReadCommitted);
       clearTimeout(deferredRefreshTimerRef.current);
     };
   }, [selectedAccountId, selectedFolder, listTargets, listHeld, isAggregateView, unreadOnly, activeCategory, searchQuery, listOrder, categorizationEnabled, selectedAccount?.categorization_enabled, applyReadGuard, setHasMoreMessages, setMessages, setMessagesOffset, setMessagesTotal]);
@@ -871,6 +876,7 @@ function MailboxList({ searchTarget }) {
           // A page past the end moves back to the last one with mail.
           if (data.page !== pageNum) setCurrentPage(data.page);
           setMessagesTotal(data.total);
+          retainedUnreadRef.current = null;
           setMessages(applyReadGuard(data.messages));
           setMessagesOffset((data.page - 1) * pageSize + data.messages.length);
           setHasMoreMessages(false);
@@ -1150,7 +1156,6 @@ function MailboxList({ searchTarget }) {
     try {
       await api.bulkRead(actionMessages.map(msg => msg.id), read);
       if (read) actionMessages.forEach((msg, i) => settleMarkRead(msg.id, msg.account_id, tokens[i]));
-      refreshUnreadFirst();
     } catch (err) {
       console.error('markRead failed:', err);
       // A read the user has since undone by hand is theirs now: nothing to roll back.
@@ -1594,15 +1599,22 @@ function MailboxList({ searchTarget }) {
 
   // Derived from store — must be declared before callbacks that use it in dependency arrays
   const sectionsEnabled = !!listOrder.unreadFirst && !searchQuery.trim() && !unreadOnly && !showGtdTab && !isAggregateView;
-  const openUnreadRef = useRef({ id: null, unread: false });
   if (openUnreadRef.current.id !== selectedMessageId) {
     const row = messages.find(m => m.id === selectedMessageId);
     openUnreadRef.current = { id: selectedMessageId, unread: !!row && unreadOf(row) };
   }
   const openUnreadId = openUnreadRef.current.unread ? openUnreadRef.current.id : null;
+  useLayoutEffect(() => {
+    const retained = retainedUnreadRef.current;
+    if (retained && retained !== selectedMessageId) {
+      retainedUnreadRef.current = null;
+      setMessages(useStore.getState().messages.filter(m => m.id !== retained));
+    }
+  }, [selectedMessageId, setMessages]);
   const sectionUnread = m => m.id === openUnreadId || unreadOf(m);
-  const displayMessages = searchQuery.trim() ? searchResults : sectionsEnabled
-    ? [...messages].sort(compareListOrder(listOrder, openUnreadId)) : messages;
+  const displayMessages = useMemo(() => searchQuery.trim() ? searchResults : sectionsEnabled
+    ? [...messages].sort(compareListOrder(listOrder, openUnreadId)) : messages,
+    [searchQuery, searchResults, sectionsEnabled, messages, listOrder, openUnreadId]);
   const sectionHeading = (message, index) => sectionsEnabled && (index === 0 || sectionUnread(message) !== sectionUnread(displayMessages[index - 1]))
     ? <div className="gmail-list-section">{t(sectionUnread(message) ? 'messageList.sectionUnread' : 'messageList.sectionEverythingElse')}</div> : null;
 
@@ -2114,7 +2126,6 @@ function MailboxList({ searchTarget }) {
     setSelectionModeActive(false);
     try {
       await api.bulkRead(ids, markAsRead);
-      refreshUnreadFirst();
     } catch (err) {
       console.error('Bulk mark read failed:', err);
       msgs.forEach(msg => updateMessage(msg.id, { is_read: msg.is_read, unread_count: msg.unread_count }));
@@ -2177,7 +2188,7 @@ function MailboxList({ searchTarget }) {
         adjustCategoryCount(msg.category, -inboxShare(msg));
         const token = setPending(msg.id, msg.account_id);
         api.bulkRead([msg.id], true)
-          .then(() => { settleMarkRead(msg.id, msg.account_id, token); refreshUnreadFirst(); })
+          .then(() => settleMarkRead(msg.id, msg.account_id, token))
           .catch(e => {
             console.error('markRead failed:', e.message);
             if (!failMarkRead(msg.id, token)) return;
@@ -2289,7 +2300,7 @@ function MailboxList({ searchTarget }) {
         adjustCategoryCount(msg.category, -inboxShare(msg));
         const token = setPending(selectedMessageId, msg.account_id);
         api.bulkRead([selectedMessageId], true)
-          .then(() => { settleMarkRead(selectedMessageId, msg.account_id, token); refreshUnreadFirst(); })
+          .then(() => settleMarkRead(selectedMessageId, msg.account_id, token))
           .catch(err => {
             console.error('markRead failed:', err);
             failMarkRead(selectedMessageId, token);
@@ -2298,7 +2309,7 @@ function MailboxList({ searchTarget }) {
         incrementUnread(msg.account_id, inboxShare(msg));
         adjustCategoryCount(msg.category, inboxShare(msg));
         clearReadGuard(selectedMessageId);
-        api.bulkRead([selectedMessageId], false).then(refreshUnreadFirst).catch(console.error);
+        api.bulkRead([selectedMessageId], false).catch(console.error);
       }
     };
 
@@ -2836,7 +2847,7 @@ function MailboxList({ searchTarget }) {
       const token = setPending(message.id, message.account_id);
       api.bulkRead([message.id], true)
         .catch(() => api.bulkRead([message.id], true))
-        .then(() => { settleMarkRead(message.id, message.account_id, token); refreshUnreadFirst(); })
+        .then(() => settleMarkRead(message.id, message.account_id, token))
         .catch(e => {
           console.error('markRead failed:', e.message);
           if (!failMarkRead(message.id, token)) return;
