@@ -116,3 +116,14 @@ test('the saved sort orders stay under the server\'s limit, oldest dropped first
   assert.equal(keys.at(-1), 'a:F404');
   useStore.setState({ listSort: {} });
 });
+
+test('undo restores an unread row into the Gmail Inbox unread section', () => {
+  const unread = { id: 'undo-unread', account_id: 'a', folder: 'INBOX', is_read: false, date: '2025-01-01' };
+  const read = { id: 'undo-read', account_id: 'a', folder: 'INBOX', is_read: true, date: '2026-01-01' };
+  useStore.setState({ layout: 'gmail', listSort: { 'a:INBOX': { sort: 'date', dir: 'desc', starredFirst: false, unreadFirst: true } } });
+  open('a', 'INBOX', [unread, read]);
+  useStore.getState().removeMessages([unread.id]);
+  useStore.getState().restoreMessages([unread]);
+  assert.deepEqual(ids(), ['undo-unread', 'undo-read']);
+  useStore.setState({ layout: 'comfortable', listSort: {} });
+});
