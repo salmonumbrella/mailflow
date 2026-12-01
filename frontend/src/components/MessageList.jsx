@@ -86,6 +86,11 @@ function FolderIcon({ specialUse, size = 13 }) {
 }
 
 
+function invalidateRemovedList(request, refill) {
+  request.invalidate();
+  if (refill) window.dispatchEvent(new CustomEvent('mailflow:refresh', { detail: { readRefill: true } }));
+}
+
 function restoreMessagesIfViewCurrent(viewKey, currentViewKeyRef, messages) {
   if (currentViewKeyRef.current === viewKey) useStore.getState().restoreMessages(messages);
 }
@@ -323,8 +328,8 @@ function MailboxList({ searchTarget }) {
   const folderPickerRef = useRef(null);
   const pickerMenuRef = useRef(null);
   const [pickerPos, setPickerPos] = useState(null);
-  // Tracks the index of the last toggled row for shift-click range selection
-  const lastSelectIdxRef = useRef(-1);
+  // Keep the range anchor attached to its row when the list reorders.
+  const lastSelectIdRef = useRef(null);
 
   // Layout picker
   const [showLayoutPicker, setShowLayoutPicker] = useState(false);
@@ -451,7 +456,7 @@ function MailboxList({ searchTarget }) {
     setSelectionModeActive(false);
     setShowFolderPicker(false);
     setShowBulkMore(false);
-    lastSelectIdxRef.current = -1;
+    lastSelectIdRef.current = null;
   }, [messagesRefreshToken]);
 
   // Escape closes an open menu, or else clears the selection; click-outside closes folder picker.
@@ -604,8 +609,8 @@ function MailboxList({ searchTarget }) {
             }
           },
         );
-        // Dropped for a newer load or a local change, the newer one covers these claims too.
-        if (applied || !cancelled) listClaimsRef.current.settle(true, null, claimsUpTo);
+        // A pending ordered refill owns claims until it actually lands.
+        if (!cancelled && (applied || !orderedRefillRef.current)) listClaimsRef.current.settle(true, null, claimsUpTo);
       } catch (err) {
         console.error('Failed to load messages:', err);
         if (!cancelled && orderedRefillRef.current) setRefillFailed(true);
@@ -1545,7 +1550,7 @@ function MailboxList({ searchTarget }) {
     const guards = [message.id, threadGuard].filter(Boolean);
     const viewKey = archiveViewKeyRef.current;
 
-    refreshRequestRef.current.invalidate();
+    invalidateRemovedList(refreshRequestRef.current, orderedRefillRef.current);
     guards.forEach(setPendingDelete);
     advanceSelectionAfterRemoval(message.id);
     removeMessage(message.id);
@@ -1651,7 +1656,7 @@ function MailboxList({ searchTarget }) {
     setSelectionModeActive(false);
     setShowFolderPicker(false);
     setShowBulkMore(false);
-    lastSelectIdxRef.current = -1;
+    lastSelectIdRef.current = null;
   }, []);
 
   // Derived from store — must be declared before callbacks that use it in dependency arrays
@@ -1719,26 +1724,24 @@ function MailboxList({ searchTarget }) {
 
   // Called when the avatar is clicked: enters selection mode and selects that message
   const handleAvatarClick = useCallback((id) => {
-    const idx = displayMessages.findIndex(m => m.id === id);
-    lastSelectIdxRef.current = idx;
+    lastSelectIdRef.current = id;
     setSelectionModeActive(true);
     setSelectedIds(prev => {
       const next = new Set(prev);
       next.has(id) ? next.delete(id) : next.add(id);
       return next;
     });
-  }, [displayMessages]);
+  }, []);
 
   // Called for normal (non-shift) row checkbox toggles — tracks anchor for range select
   const handleRowToggleSelect = useCallback((id) => {
-    const idx = displayMessages.findIndex(m => m.id === id);
-    lastSelectIdxRef.current = idx;
+    lastSelectIdRef.current = id;
     setSelectedIds(prev => {
       const next = new Set(prev);
       next.has(id) ? next.delete(id) : next.add(id);
       return next;
     });
-  }, [displayMessages]);
+  }, []);
 
   // #220: Ctrl/Cmd- or Shift-click on a row OUTSIDE selection mode enters it in one action,
   // the way desktop file managers do. The message already open in the pane is the anchor
@@ -1762,7 +1765,7 @@ function MailboxList({ searchTarget }) {
       }
       return next;
     });
-    lastSelectIdxRef.current = clickedIdx;
+    lastSelectIdRef.current = id;
   }, [displayMessages, selectedMessageId]);
 
   // Called on shift-click: selects all rows between anchor and current index
@@ -1770,7 +1773,8 @@ function MailboxList({ searchTarget }) {
     const msgs = displayMessages;
     const clickedIdx = msgs.findIndex(m => m.id === id);
     if (clickedIdx === -1) return;
-    const anchor = lastSelectIdxRef.current >= 0 ? lastSelectIdxRef.current : clickedIdx;
+    const anchorIdx = msgs.findIndex(m => m.id === lastSelectIdRef.current);
+    const anchor = anchorIdx >= 0 ? anchorIdx : clickedIdx;
     const lo = Math.min(anchor, clickedIdx);
     const hi = Math.max(anchor, clickedIdx);
     setSelectedIds(prev => {
@@ -1778,7 +1782,7 @@ function MailboxList({ searchTarget }) {
       for (let i = lo; i <= hi; i++) next.add(msgs[i].id);
       return next;
     });
-    lastSelectIdxRef.current = clickedIdx;
+    lastSelectIdRef.current = id;
   }, [displayMessages]);
 
   const handleBulkDelete = useCallback(async (ids, msgs) => {
@@ -1955,7 +1959,7 @@ function MailboxList({ searchTarget }) {
     const initialGuards = [...new Set([...ids, ...threadGuardsByRow.values()])];
     const viewKey = archiveViewKeyRef.current;
 
-    refreshRequestRef.current.invalidate();
+    invalidateRemovedList(refreshRequestRef.current, orderedRefillRef.current);
     initialGuards.forEach(setPendingDelete);
     removeMessages(ids);
     let unreadByAccount = new Map();
@@ -2084,7 +2088,7 @@ function MailboxList({ searchTarget }) {
     const initialGuards = [message.id, threadGuard].filter(Boolean);
     const viewKey = actionViewKey;
 
-    refreshRequestRef.current.invalidate();
+    invalidateRemovedList(refreshRequestRef.current, orderedRefillRef.current);
     initialGuards.forEach(setPendingDelete);
     if (!alreadyRemoved) {
       advanceSelectionAfterRemoval(message.id, true);
@@ -2567,7 +2571,7 @@ function MailboxList({ searchTarget }) {
         const guards = [archived.id, threadGuard].filter(Boolean);
         const viewKey = archiveViewKeyRef.current;
 
-        refreshRequestRef.current.invalidate();
+        invalidateRemovedList(refreshRequestRef.current, orderedRefillRef.current);
         guards.forEach(setPendingDelete);
         advanceSelectionAfterRemoval(archived.id);
         removeMessage(archived.id);
@@ -4615,7 +4619,7 @@ function MailboxList({ searchTarget }) {
                 <div>{t('common.loading')}</div>
               </div>
             )}
-            {!loadingMessages && (hasMoreMessages || refillFailed) && displayMessages.length > 0 && (
+            {!loadingMessages && (refillFailed || (hasMoreMessages && displayMessages.length > 0)) && (
               <div style={{ padding: '12px 16px', textAlign: 'center' }}>
                 {refillFailed && <div role="alert" style={{ color: 'var(--text-secondary)', fontSize: 12 }}>{t('messageList.loadMoreFailed')}</div>}
                 <button
