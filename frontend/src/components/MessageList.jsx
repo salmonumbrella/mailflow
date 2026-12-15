@@ -255,6 +255,12 @@ function MailboxList() {
   const undoBarHost = useUndoBarHost();
 
   const currentLayout = getLayout(layout);
+  const rail = !isMobile && Boolean(currentLayout.rail);
+  const [cursorId, setCursorId] = useState(null);
+  const cursorRef = useRef(null);
+  const pendingGtdNavigationRef = useRef(null);
+  const gtdOpenerRef = useRef(null);
+  const pointerOpenerRef = useRef(null);
   const isColumn = currentLayout.direction === 'column';
   const listFirst = useListFirst();
   // List first has no fixed width (null): it is the widest list, not a narrow one.
@@ -374,6 +380,8 @@ function MailboxList() {
   // While a GTD tab is selected the list body shows that section instead of the
   // folder listing. Same visibility envelope as the tab strip (INBOX, no search).
   const showGtdTab = gtdActive && !!activeGtdTab && selectedFolder === 'INBOX' && !searchQuery.trim();
+  useEffect(() => { setCursorId(null); cursorRef.current = null; },
+    [selectedAccountId, selectedFolder, activeCategory, unreadOnly, searchQuery, activeGtdTab, layout, selectedMessageId]);
   const sortable = isSortableList({ accountId: selectedAccountId, folder: selectedFolder, searchQuery, gtdTab: showGtdTab });
   // Unread badge per GTD tab, from the shared sections store (Waiting merged).
   const gtdTabUnread = (() => {
@@ -1633,6 +1641,53 @@ function MailboxList() {
     }
     return results;
   })();
+  const cursorRows = useMemo(() => showGtdTab
+    ? (buildGtdDisplaySections(gtdSections).find(section => section.key === activeGtdTab)?.threads || [])
+    : displayMessages, [showGtdTab, gtdSections, activeGtdTab, displayMessages]);
+  const lastViewedRowId = useMemo(() => {
+    if (!rail || !lastViewedMessageId) return null;
+    if (cursorRows.some(row => row.id === lastViewedMessageId)) return lastViewedMessageId;
+    const lastViewedMessage = Object.values(threadMessages).flat().find(message => message.id === lastViewedMessageId);
+    return cursorRows.find(row => isSelectedRow(row, lastViewedMessageId, lastViewedMessage?.message_id, lastViewedMessage?.account_id)
+      || threadMessages[row.thread_id]?.some(message => message.id === lastViewedMessageId))?.id;
+  }, [rail, lastViewedMessageId, cursorRows, threadMessages]);
+  const cursorRowsRef = useRef([]);
+  cursorRowsRef.current = cursorRows;
+  const cursorContextRef = useRef({});
+  const navigationScope = JSON.stringify([selectedAccountId, selectedFolder, activeCategory, unreadOnly, searchQuery, activeGtdTab, layout]);
+  cursorContextRef.current = { rail, showGtdTab, searchFocused, lastViewedMessageId: lastViewedRowId, selectedMid, selectedAcct, navigationScope };
+  const pendingNavigation = pendingGtdNavigationRef.current;
+  if (pendingNavigation && (pendingNavigation.scope !== navigationScope || !showGtdTab
+    || (!selectedMessageId && !pendingNavigation.allowCleared)
+    || (selectedMessageId && selectedMessageId !== pendingNavigation.origin
+      && (pendingNavigation.allowCleared || selectedMessageId !== pendingNavigation.rowId)))) {
+    pendingGtdNavigationRef.current = null;
+  }
+  const openGtdNavigation = (row, { allowCleared = false, origin } = {}) => {
+    const state = useStore.getState();
+    const pending = pendingGtdNavigationRef.current;
+    const intent = { rowId: row.id, origin: origin ?? pending?.origin ?? state.selectedMessageId,
+      allowCleared, scope: cursorContextRef.current.navigationScope,
+      storeScope: JSON.stringify([state.selectedAccountId, state.selectedFolder, state.searchQuery, state.activeGtdTab, state.layout]) };
+    pendingGtdNavigationRef.current = intent;
+    const clearIntent = () => {
+      if (pendingGtdNavigationRef.current === intent) pendingGtdNavigationRef.current = null;
+    };
+    const canCommit = () => {
+      const current = useStore.getState();
+      const scope = JSON.stringify([current.selectedAccountId, current.selectedFolder, current.searchQuery, current.activeGtdTab, current.layout]);
+      return pendingGtdNavigationRef.current === intent && cursorContextRef.current.navigationScope === intent.scope
+        && scope === intent.storeScope && (current.selectedMessageId === intent.origin || (allowCleared && current.selectedMessageId === null));
+    };
+    Promise.resolve(gtdOpenerRef.current?.(row, { canCommit })).then(clearIntent, clearIntent);
+  };
+  useEffect(() => {
+    if (cursorRef.current != null && !cursorRows.some(row => row.id === cursorRef.current)) {
+      cursorRef.current = null;
+      setCursorId(null);
+    }
+  }, [cursorRows]);
+
   // Keep scRef in sync so scheduleDelete can read displayMessages without a stale closure
   scRef.current.displayMessages = displayMessages;
   // Same reason for the drag source: dragstart is synchronous and handleRowDragStart is
@@ -2201,7 +2256,41 @@ function MailboxList() {
       }
     };
 
+    const moveCursor = (direction) => {
+      const { rail, searchFocused, lastViewedMessageId } = cursorContextRef.current;
+      if (!rail || getState().selectedMessageId || searchFocused) return false;
+      const rows = cursorRowsRef.current;
+      if (!rows.length) return true;
+      const current = cursorRef.current ?? lastViewedMessageId;
+      const index = rows.findIndex(row => row.id === current);
+      const next = index < 0 ? (direction > 0 ? 0 : rows.length - 1)
+        : (index + direction + rows.length) % rows.length;
+      cursorRef.current = rows[next].id;
+      setCursorId(rows[next].id);
+      return true;
+    };
+    const moveReader = (direction) => {
+      const { rail, showGtdTab, selectedMid, selectedAcct, navigationScope } = cursorContextRef.current;
+      const { selectedMessageId, threadMessages } = getState();
+      const rows = cursorRowsRef.current;
+      const candidate = showGtdTab ? pendingGtdNavigationRef.current : null;
+      const pending = candidate?.scope === navigationScope && (selectedMessageId === candidate.origin
+        || (!selectedMessageId && candidate.allowCleared)
+        || (!candidate.allowCleared && selectedMessageId === candidate.rowId)) ? candidate : null;
+      const pendingIndex = pending ? rows.findIndex(row => row.id === pending.rowId) : -1;
+      if (!rail || (!selectedMessageId && (pendingIndex < 0 || !pending.allowCleared))) return false;
+      const index = pendingIndex >= 0 ? pendingIndex : rows.findIndex(row => isSelectedRow(row, selectedMessageId, selectedMid, selectedAcct)
+        || threadMessages?.[row.thread_id]?.some(message => message.id === selectedMessageId));
+      // A reader opened outside this collection has no safe adjacent row.
+      if (index < 0 || !rows.length) return true;
+      const row = rows[(index + direction + rows.length) % rows.length];
+      if (showGtdTab && gtdOpenerRef.current) {
+        openGtdNavigation(row, { origin: selectedMessageId ?? pending?.origin, allowCleared: pending?.allowCleared });
+      } else if (!showGtdTab) rowOpenerRef.current?.(row);
+      return true;
+    };
     const onNext = () => {
+      if (moveReader(1) || moveCursor(1)) return;
       const { messages, searchResults, searchQuery, selectedMessageId } = getState();
       const pool = searchQuery.trim() ? searchResults : messages;
       if (!pool.length) return;
@@ -2212,6 +2301,7 @@ function MailboxList() {
     };
 
     const onPrev = () => {
+      if (moveReader(-1) || moveCursor(-1)) return;
       const { messages, searchResults, searchQuery, selectedMessageId } = getState();
       const pool = searchQuery.trim() ? searchResults : messages;
       if (!pool.length) return;
@@ -2222,6 +2312,16 @@ function MailboxList() {
     };
 
     const onOpen = () => {
+      const context = cursorContextRef.current;
+      if (context.rail && !getState().selectedMessageId) {
+        if (context.searchFocused) return;
+        const row = cursorRowsRef.current.find(item => item.id === (cursorRef.current ?? context.lastViewedMessageId)) || cursorRowsRef.current[0];
+        if (row) {
+          if (context.showGtdTab) gtdOpenerRef.current?.(row);
+          else pointerOpenerRef.current?.(row);
+        }
+        return;
+      }
       const { messages, selectedMessageId } = getState();
       if (selectedMessageId || !messages.length) return;
       selectListedMessage(useStore, messages[0].id);
@@ -2420,10 +2520,11 @@ function MailboxList() {
   // Scroll the selected message row into view whenever selection changes.
   // block:'nearest' is a no-op when the row is already visible, so mouse clicks don't cause jumps.
   useEffect(() => {
-    if (!selectedMessageId || !listRef.current) return;
-    const row = listRef.current.querySelector(`[data-msgid="${selectedMessageId}"]`);
+    const targetId = selectedMessageId || (rail ? cursorId : null);
+    if (!targetId || !listRef.current) return;
+    const row = listRef.current.querySelector(`[data-msgid="${targetId}"], [data-gtd-rowid="${targetId}"]`);
     row?.scrollIntoView({ block: 'nearest' });
-  }, [selectedMessageId]);
+  }, [selectedMessageId, cursorId, rail]);
 
   // #440 hover-cluster extras. Archive rides the context-action path, which already
   // carries the undo toast; snooze opens the existing context menu directly in its
@@ -2839,12 +2940,16 @@ function MailboxList() {
   // An advance after a delete, archive or move anywhere (the panes included) opens the next row
   // exactly as a click does (utils/listSelection.js). In Drafts a click opens the composer, so
   // there the advance only moves the highlight, as it always has.
+  pointerOpenerRef.current = handleSelect;
   const rowOpenerRef = useRef(null);
   rowOpenerRef.current = (row) => {
     if (isDraftsFolder) { selectListedMessage(useStore, row.id); return; }
     handleSelect(row);
   };
-  useEffect(() => registerRowOpener(row => rowOpenerRef.current?.(row)), []);
+  useEffect(() => registerRowOpener(row => rowOpenerRef.current?.(row), () => {
+    if (!cursorContextRef.current.rail || !cursorContextRef.current.showGtdTab || !getLayout(useStore.getState().layout).rail) return null;
+    return { rows: cursorRowsRef.current, open: row => openGtdNavigation(row, { allowCleared: true, origin: useStore.getState().selectedMessageId }) };
+  }), []);
 
   // Mark a message read when it is opened, honoring the manual/delay/instant setting.
   // Shared by the main-pane selection (handleSelect) and the detached-window open
@@ -3875,6 +3980,7 @@ function MailboxList() {
       <div style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
         <div
           ref={listRef}
+          className={rail ? 'mail-inline-rows' : undefined}
           onScroll={(e) => { hoverPrefetch.onScroll(); handleScroll(e); }}
           onKeyDown={handleListKeyDown}
           onPointerMove={hoverPrefetch.onPointerMove}
@@ -3887,7 +3993,7 @@ function MailboxList() {
             opacity: staleSearchRows ? 0.5 : 1, transition: 'opacity 0.15s',
           }}
         >
-          {showGtdTab ? <GtdTabList /> : (<>
+          {showGtdTab ? <GtdTabList cursorId={rail && !selectedMessageId ? (cursorId ?? lastViewedRowId) : null} openerRef={gtdOpenerRef} /> : (<>
           {/* Pull-to-refresh indicator */}
           {isMobile && (
             <div style={{
@@ -4436,7 +4542,7 @@ function MailboxList() {
                 selectedMessageId={selectedMessageId}
                 selectedMid={selectedMid}
                 selectedAcct={selectedAcct}
-                lastViewedMessageId={lastViewedMessageId}
+                lastViewedMessageId={rail ? (cursorId ?? lastViewedRowId) : lastViewedMessageId}
                 showAccount={false} /* No per-account dot on unified rows: it added noise beside the unread indicator; the account is visible in the message pane header. */
                 isNarrow={isNarrow}
                 onThreadClick={() => handleThreadClick(message)}
@@ -4482,7 +4588,7 @@ function MailboxList() {
                 key={listRowKey(message, false)}
                 message={message}
                 selected={isSelectedRow(message, selectedMessageId, selectedMid, selectedAcct)}
-                lastViewed={lastViewedMessageId === message.id && selectedMessageId !== message.id}
+                lastViewed={(rail ? (cursorId ?? lastViewedRowId) : lastViewedMessageId) === message.id && selectedMessageId !== message.id}
                 isChecked={selectedIds.has(message.id)}
                 selectionMode={selectionMode}
                 showAccount={false} /* No per-account dot on unified rows: it added noise beside the unread indicator; the account is visible in the message pane header. */
@@ -5109,10 +5215,10 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
           </div>
         )}
 
-        <div style={{ paddingLeft: (!hasAvatar && selectionMode) ? 22 : 0, flex: 1, minWidth: 0 }}>
+        <div className="mail-row-content" style={{ paddingLeft: (!hasAvatar && selectionMode) ? 22 : 0, flex: 1, minWidth: 0 }}>
           {/* Row 1: sender + badge + date */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 3 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
+          <div className="mail-row-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 3 }}>
+            <div className="mail-row-sender" style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
               {showAccount && (
                 <AccountMark accountId={message.account_id} color={message.account_color || '#6366f1'} size={6} />
               )}
@@ -5145,7 +5251,7 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
                 </button>
               )}
             </div>
-            <div style={{
+            <div className="mail-row-date" style={{
               display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, marginLeft: 8,
             }}>
               {message.has_attachments && (
@@ -5170,7 +5276,7 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
             </div>
           </div>
           {/* Row 2: subject */}
-          <div style={{
+          <div className="mail-row-subject" style={{
             display: 'flex', alignItems: 'center', gap: 4,
             fontSize: 12, fontWeight: unreadCount > 0 ? 500 : 400,
             color: unreadCount > 0 ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -5186,7 +5292,7 @@ function ThreadRow({ message, isExpanded, threadMsgs, isLoadingThread, selectedM
           </div>
           {/* Row 3: snippet */}
           {showMessagePreviews && (
-            <div style={{
+            <div className="mail-row-snippet" style={{
               fontSize: 12, color: 'var(--text-tertiary)',
               overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             }}>
@@ -5459,10 +5565,10 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
             )}
           </div>
         )}
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="mail-row-content" style={{ flex: 1, minWidth: 0 }}>
         {/* Row 1: From + date */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 3 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
+        <div className="mail-row-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 3 }}>
+          <div className="mail-row-sender" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
             {showAccount && (
               <AccountMark accountId={message.account_id} color={message.account_color || '#6366f1'} size={6} />
             )}
@@ -5475,7 +5581,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
               {message.from_name || message.from_email || t('common.unknown')}
             </span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, marginLeft: 8 }}>
+          <div className="mail-row-date" style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0, marginLeft: 8 }}>
             {message.has_attachments && (
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" strokeWidth="2">
                 <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>
@@ -5501,7 +5607,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
         </div>
 
         {/* Row 2: Subject */}
-        <div style={{
+        <div className="mail-row-subject" style={{
           display: 'flex', alignItems: 'center', gap: 4,
           fontSize: 13, fontWeight: message.is_read ? 400 : 500,
           color: message.is_read ? 'var(--text-secondary)' : 'var(--text-primary)',
@@ -5518,7 +5624,7 @@ function MessageRow({ message, selected, lastViewed, isChecked, selectionMode, s
 
         {/* Row 3: Snippet */}
         {showMessagePreviews && (
-          <div style={{ display: 'flex', alignItems: 'center' }}>
+          <div className="mail-row-snippet" style={{ display: 'flex', alignItems: 'center' }}>
             <span style={{
               fontSize: 12, color: 'var(--text-tertiary)',
               overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',

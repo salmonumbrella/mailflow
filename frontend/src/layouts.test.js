@@ -30,10 +30,17 @@ describe('normalizeLayout', () => {
 
 // #596: List first is a full-width list with no reading pane beside it.
 describe('List first', () => {
-  it('is a preset of its own, the only one marked list first', () => {
+  it('is a preset of its own, shared in behavior with Superhuman', () => {
     assert.equal(normalizeLayout('list'), 'list');
-    assert.deepEqual(Object.keys(LAYOUTS).filter(k => LAYOUTS[k].listFirst), ['list']);
+    assert.deepEqual(Object.keys(LAYOUTS).filter(k => LAYOUTS[k].listFirst), ['list', 'superhuman']);
     assert.equal(LAYOUTS.list.listWidth, null, 'no fixed list width: the list takes the content area');
+  });
+});
+
+describe('Superhuman', () => {
+  it('is the only preset with a rail', () => {
+    assert.equal(normalizeLayout('superhuman'), 'superhuman');
+    assert.deepEqual(Object.keys(LAYOUTS).filter(k => LAYOUTS[k].rail), ['superhuman']);
   });
 });
 
