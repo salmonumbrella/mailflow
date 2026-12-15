@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "verification/ci-786-split-superhuman-layout-5ad435e7"]
   pull_request:
     branches: ["main"]
 
