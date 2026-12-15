@@ -99,6 +99,14 @@ export function foldQuotedHistory(html, { subject = '', labels, doc = globalThis
   }
 }
 
+// Opens every <details> around a node, so a find match inside folded quoted history has a size to
+// scroll to and the reader sees it.
+export function openFoldsAround(node) {
+  for (let el = node?.parentElement; el; el = el.parentElement) {
+    if (el.tagName === 'DETAILS') el.open = true;
+  }
+}
+
 // The sender's dark CSS, if it may be used. It comes from inside a style element, so it cannot
 // close one; refuse it if it ever does.
 export function usableDarkCss(darkCss) {

@@ -110,6 +110,8 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
   pickedRef.current = selectedMessageId;
   const gmailRef = useRef(gmail);
   gmailRef.current = gmail;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
 
   useEffect(() => {
     if (!threadId) { setMessages([]); return; }
@@ -147,7 +149,8 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
   // A reply that lands while the conversation is open shows up in its list row (the count and
   // date change) but the pane fetched once, so it stayed out until the conversation was opened
   // again. When the row changes the conversation is read again in place: the cards keep how they
-  // were opened, and the new message comes in collapsed, since opening a card marks it read.
+  // were opened, and the new message comes in collapsed, since opening a card marks it read. The
+  // Gmail layout opens an unread one, as it does when the conversation loads.
   const listedVersion = useStore(s => {
     if (!threadId) return null;
     const row = (s.searchQuery?.trim() ? s.searchResults : s.messages)
@@ -163,10 +166,17 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
     api.getThread(threadId, folder, unified)
       .then(data => {
         if (cancelled) return;
-        setMessages(prev => {
-          if (!prev.length) return prev;
-          return normalizeConversation(applyReadGuard(applyDeleteGuard(data?.messages || []), prev));
-        });
+        const prev = messagesRef.current;
+        if (!prev.length) return;
+        const next = normalizeConversation(applyReadGuard(applyDeleteGuard(data?.messages || []), prev));
+        setMessages(next);
+        // The Gmail layout opens an unread arrival of accountId's, as it does on load; cards the
+        // reader already closed stay closed, and the other account's copies stay unopened.
+        if (gmailRef.current) {
+          const known = new Set(prev.map(message => message.id));
+          const arrived = inAccount(next, accountId).filter(message => !known.has(message.id) && !message.is_read).map(message => message.id);
+          if (arrived.length) setExpanded(open => new Set([...open, ...arrived]));
+        }
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -193,21 +203,21 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
     ? (openedOnNewest && messages.some(message => message.id === openedOnNewest) ? openedOnNewest : null)
       ?? newestConversationMessage(inAccount(messages, accountId))?.id ?? selectedMessageId
     : selectedMessageId;
-  // Once per pick and per conversation landing. It used to run again on any change to the messages
-  // (a card marking itself read, a reply read in) and reopen the picked card after the reader had
-  // closed it, by hand or with Collapse all.
+  // The Gmail layout runs this once per pick and per conversation landing: on any change to the
+  // messages (a card marking itself read, a reply read in) it reopened the picked card after the
+  // reader had closed it, by hand or with Collapse all. Other layouts keep running it on each change.
   const focusedRef = useRef(null);
   useEffect(() => {
     if (!selectedHere || !focusedId) return;
     const key = `${loadedConversation}\n${focusedId}`;
-    if (focusedRef.current === key) return;
+    if (gmail && focusedRef.current === key) return;
     focusedRef.current = key;
     setExpanded(prev => (prev.has(focusedId) ? prev : new Set(prev).add(focusedId)));
     // Long threads run past the fold, so the message that was asked for is brought into
     // view rather than being opened somewhere off screen.
     const card = stackRef.current?.querySelector(`[data-message-id="${focusedId}"]`);
     card?.scrollIntoView?.({ block: 'nearest' });
-  }, [selectedHere, focusedId, loadedConversation]);
+  }, [selectedHere, focusedId, loadedConversation, gmail, messages]);
 
   // Swiping on a phone (#229), as in the single-message pane: from the left edge back to the list,
   // and left and right for the next and previous row of the list, which may be a conversation or a
@@ -225,9 +235,11 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
   });
 
   // Expand all keeps to accountId's copies, as opening does, since opening a card marks it read.
-  // Collapse all closes every card and folds the older ones again.
+  // Each is offered wherever it has something to do. Collapse all closes every card and folds the
+  // older ones again.
   const ownMessages = inAccount(messages, accountId);
   const allExpanded = ownMessages.length > 0 && ownMessages.every(message => expanded.has(message.id));
+  const anyExpanded = ownMessages.length > 1 && ownMessages.some(message => expanded.has(message.id));
   const expandAll = () => {
     setExpanded(prev => new Set([...prev, ...ownMessages.map(message => message.id)]));
     setFolded(new Set());
@@ -452,15 +464,16 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
         <ActionBtn onClick={() => runAction('spam', spamThread)} label={t('contextMenu.markAsSpam')} title={withShortcut(t('contextMenu.markAsSpam'), 'markSpam')} touch={isMobile}>
           <SpamIcon />
         </ActionBtn>
-        {gmail && ownMessages.length > 1 && (allExpanded ? (
-          <ActionBtn onClick={collapseAll} label={t('message.collapseAll')} touch={isMobile}>
-            <CollapseAllIcon />
-          </ActionBtn>
-        ) : (
+        {gmail && !allExpanded && ownMessages.length > 1 && (
           <ActionBtn onClick={expandAll} label={t('message.expandAll')} touch={isMobile}>
             <ExpandAllIcon />
           </ActionBtn>
-        ))}
+        )}
+        {gmail && anyExpanded && (
+          <ActionBtn onClick={collapseAll} label={t('message.collapseAll')} touch={isMobile}>
+            <CollapseAllIcon />
+          </ActionBtn>
+        )}
         <ActionBtn onClick={printConversation} label={t('message.printConversation')} touch={isMobile}>
           <PrintIcon />
         </ActionBtn>

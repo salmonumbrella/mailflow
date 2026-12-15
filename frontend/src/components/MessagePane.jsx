@@ -29,6 +29,7 @@ import { openReplyFromMessage, openForwardFromMessage, openForwardAsAttachmentFr
 import { aiReplyAvailable } from '../utils/aiReply.js';
 import MessageBodyView from './MessageBodyView.jsx';
 import TrimmedToggle from './TrimmedToggle.jsx';
+import { openFoldsAround } from '../utils/emailFrameDoc.js';
 import { splitQuotedHistory } from '../utils/aiMessageText.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import { saveSenderCategory } from '../utils/senderCategory.js';
@@ -838,6 +839,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
 
   const selectFindMatch = useCallback((match) => {
     if (!match) return;
+    openFoldsAround(match.node);
     const range = match.doc.createRange();
     range.setStart(match.node, match.start);
     range.setEnd(match.node, match.end);

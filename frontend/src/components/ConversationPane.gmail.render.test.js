@@ -165,7 +165,8 @@ describe('which messages open', () => {
 describe('Expand all and Collapse all', () => {
   test('Expand all opens every message, folded ones too; Collapse all closes every one and folds again', async () => {
     await open();
-    assert.equal(toolbarButton('message.collapseAll'), null);
+    assert.ok(toolbarButton('message.collapseAll'), 'Collapse all is offered with only the newest open, beside Expand all');
+    assert.ok(toolbarButton('message.expandAll'));
     await click(toolbarButton('message.expandAll'));
     assert.equal(folds().length, 0);
     assert.deepEqual(openIds(), ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7']);
@@ -201,6 +202,53 @@ describe('Expand all and Collapse all', () => {
     await settle();
     assert.deepEqual(openIds(), [], 'the picked card is not reopened');
     assert.ok(shownIds().includes('m8'));
+  });
+});
+
+describe('a reply that arrives while the conversation is open', () => {
+  const ROW = { id: 'm7', thread_id: '<1@x>', account_id: 'acct', folder: 'INBOX', message_count: 7, date: '2026-01-07T10:00:00Z' };
+  const arrives = async (n, extra = {}) => {
+    thread = [...thread, message(n, extra)];
+    await React.act(async () => {
+      useStore.setState({ messages: [{ ...ROW, id: `m${n}`, message_count: n, date: thread.at(-1).date }] });
+    });
+    await settle();
+  };
+  const pane = () => open({ accountId: 'acct', selectedMessageId: 'm7', openedFromRow: true });
+  beforeEach(() => useStore.setState({ messages: [ROW] }));
+
+  test('an unread one opens, a read one stays closed', async () => {
+    await pane();
+    await arrives(8, { is_read: false });
+    assert.deepEqual(openIds(), ['m7', 'm8']);
+    await arrives(9);
+    assert.ok(shownIds().includes('m9'));
+    assert.equal(openIds().includes('m9'), false);
+  });
+
+  test('a card the reader closed stays closed, and another account\'s copy is not opened', async () => {
+    await pane();
+    await click(cardHeader('m7'));
+    assert.deepEqual(openIds(), []);
+    await arrives(8, { is_read: false, account_id: 'other' });
+    assert.deepEqual(openIds(), []);
+  });
+});
+
+describe('other layouts keep the focus effect', () => {
+  test('a picked card the reader closed opens again when a reply arrives, as on the base', async () => {
+    useStore.setState({ layout: 'comfortable' });
+    const row = { id: 'm7', thread_id: '<1@x>', account_id: 'acct', folder: 'INBOX', message_count: 7, date: '2026-01-07T10:00:00Z' };
+    useStore.setState({ messages: [row] });
+    await open({ accountId: 'acct', selectedMessageId: 'm7', openedFromRow: true });
+    await click(cardHeader('m7'));
+    assert.deepEqual(openIds(), []);
+    thread = [...thread, message(8)];
+    await React.act(async () => {
+      useStore.setState({ messages: [{ ...row, id: 'm8', message_count: 8, date: thread.at(-1).date }] });
+    });
+    await settle();
+    assert.deepEqual(openIds(), ['m7']);
   });
 });
 

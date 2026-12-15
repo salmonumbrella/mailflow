@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { buildFrameDoc, foldQuotedHistory, QUOTED_HISTORY, WIDE_TABLE_ATTR } from './emailFrameDoc.js';
+import { buildFrameDoc, foldQuotedHistory, openFoldsAround, QUOTED_HISTORY, WIDE_TABLE_ATTR } from './emailFrameDoc.js';
 
 const frame = (html) => {
   const { document } = new JSDOM(buildFrameDoc({ html })).window;
@@ -111,5 +111,21 @@ describe('foldQuotedHistory', () => {
     assert.equal(foldQuotedHistory(REPLY, { subject: 'Re: Lunch', doc }), REPLY);
     assert.equal(foldQuotedHistory(REPLY, { subject: 'Re: Lunch', labels, doc: null }), REPLY);
     assert.equal(foldQuotedHistory('', { labels, doc }), '');
+  });
+});
+
+describe('openFoldsAround', () => {
+  const { document: doc } = new JSDOM('').window;
+
+  test('opens the folds holding a find match, and no other', () => {
+    const root = doc.createElement('div');
+    root.innerHTML = '<p id="own">kept</p><details id="a"><summary>•••</summary><div><details id="b"><summary>•••</summary>'
+      + '<span id="hit">needle</span></details></div></details><details id="c"><summary>•••</summary>other</details>';
+    openFoldsAround(root.querySelector('#hit').firstChild);
+    assert.equal(root.querySelector('#a').open, true);
+    assert.equal(root.querySelector('#b').open, true);
+    assert.equal(root.querySelector('#c').open, false);
+    openFoldsAround(root.querySelector('#own').firstChild);
+    assert.equal(root.querySelector('#c').open, false);
   });
 });
