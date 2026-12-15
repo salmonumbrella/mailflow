@@ -470,7 +470,7 @@ function MailboxList() {
     lastSelectIdxRef.current = -1;
   }, [messagesRefreshToken]);
 
-  // Escape closes an open menu, or else clears the selection; click-outside closes folder picker.
+  // Escape closes an open menu, or else clears the selection and a GTD open still on its way; click-outside closes folder picker.
   // Closing the selection bar's More menu must not throw away what was selected.
   const popupOpenRef = useRef(false);
   popupOpenRef.current = showFolderPicker || showBulkMore || showLayoutPicker;
@@ -482,6 +482,7 @@ function MailboxList() {
         setShowBulkMore(false);
         setShowLayoutPicker(false);
         if (closingMenu) return;
+        pendingGtdNavigationRef.current = null;
         setSelectedIds(new Set());
         setSelectionModeActive(false);
       }
