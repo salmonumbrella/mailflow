@@ -12,12 +12,14 @@ import { buildPrintDocument, openPrintWindow, printInWindow } from '../utils/pri
 import { openReplyFromMessage, openForwardFromMessage } from '../utils/composeFromMessage.js';
 import { shortcutBus } from '../utils/shortcutBus.js';
 import MessageBodyView from './MessageBodyView.jsx';
+import TrimmedToggle from './TrimmedToggle.jsx';
 import AttachmentStrip from './AttachmentStrip.jsx';
 import { isDarkTheme, canShowDark, showDark } from '../utils/darkScheme.js';
 import AiResultBox from './AiResultBox.jsx';
 import { useAiActions } from '../hooks/useAiActions.js';
 import { BUILTIN_SUMMARIZE } from '../aiActions.js';
 import { formatDateTime } from '../utils/formatDate.js';
+import { splitQuotedHistory } from '../utils/aiMessageText.js';
 import { bodyCache } from '../utils/bodyCache.js';
 import { useMobile } from '../hooks/useMobile.js';
 import MessageHeaderModal from './MessageHeaderModal.jsx';
@@ -38,8 +40,9 @@ import {
 
 // Design from #317 by YunQue0912.
 // `onUpdate(id, patch)` applies a flag change to the conversation's own copy of the message and to
-// the list's, since the pane holds the thread apart from the list.
-export default function ConversationMessageCard({ message, expanded, onToggle, onUpdate, aiEnabled = false, aiReplyEnabled = false, selected = false }) {
+// the list's, since the pane holds the thread apart from the list. `foldQuoted` (the Gmail layout)
+// folds the body's trailing quoted history behind a toggle.
+export default function ConversationMessageCard({ message, expanded, onToggle, onUpdate, aiEnabled = false, aiReplyEnabled = false, selected = false, foldQuoted = false }) {
   const { t } = useTranslation();
   const accounts = useStore(s => s.accounts);
   const openCompose = useStore(s => s.openCompose);
@@ -328,6 +331,7 @@ export default function ConversationMessageCard({ message, expanded, onToggle, o
     onManage: () => { const st = useStore.getState(); st.setAdminTab('ai-actions'); st.setShowAdmin(true); },
   } : null;
 
+  const textParts = foldQuoted && body && !body.html ? splitQuotedHistory(body.text, { subject: message.subject }) : null;
   const when = formatDateTime(message.date);
   const who = message.from_name || message.from_email || '';
 
@@ -457,13 +461,15 @@ export default function ConversationMessageCard({ message, expanded, onToggle, o
                 onDarkResult={setDarkResult}
                 messageId={message.id}
                 emailScaleRef={emailScaleRef}
+                foldQuoted={foldQuoted}
+                subject={message.subject}
               />
             </div>
           )}
           {!body?.html && body?.text && (
             // translate="yes" undoes <body>'s translate="no" for the message itself; React writes
             // it as the element's whole text, so a translator has no React text node to break.
-            <div translate="yes" style={{
+            <div translate={textParts ? undefined : 'yes'} style={{
               whiteSpace: 'pre-wrap', wordBreak: 'break-word',
               // Plain text follows a dark theme; switched to its original colors it gets the
               // reading pane's white card (#228). A light theme leaves it as it always was.
@@ -471,7 +477,14 @@ export default function ConversationMessageCard({ message, expanded, onToggle, o
                 padding: '14px 16px 12px', background: 'white', color: '#1a1a1a',
                 borderRadius: 4, border: '1px solid var(--border-subtle)',
               } : {}),
-            }}>{body.text}</div>
+            }}>{textParts ? (
+              <>
+                <div translate="yes">{textParts.own.replace(/\s+$/, '')}</div>
+                <TrimmedToggle light={darkToggleShown && !bodyDark}>
+                  <div translate="yes">{textParts.quoted}</div>
+                </TrimmedToggle>
+              </>
+            ) : body.text}</div>
           )}
 
         </div>

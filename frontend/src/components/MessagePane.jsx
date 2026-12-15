@@ -28,6 +28,8 @@ import { BUILTIN_SUMMARIZE } from '../aiActions.js';
 import { openReplyFromMessage, openForwardFromMessage, openForwardAsAttachmentFromMessage, rowOwnMessage } from '../utils/composeFromMessage.js';
 import { aiReplyAvailable } from '../utils/aiReply.js';
 import MessageBodyView from './MessageBodyView.jsx';
+import TrimmedToggle from './TrimmedToggle.jsx';
+import { splitQuotedHistory } from '../utils/aiMessageText.js';
 import { copyToClipboard } from '../utils/clipboard.js';
 import { saveSenderCategory } from '../utils/senderCategory.js';
 import { buildMovePickerSections, movePickerSectionHeading, movePickerFoldersEmpty, runMovePickerAction } from '../utils/folderDisplay.js';
@@ -165,6 +167,10 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
   const accountFolders = useAccountFolders(message?.account_id);
   // Dark email bodies (#228): the setting, and each message's own choice made with the toggle.
   const theme = useStore(s => s.theme);
+  // The Gmail layout (#781) folds a body's trailing quoted history behind a toggle, in the frame.
+  // The experimental div renderer keeps to the other layouts.
+  const gmail = useStore(s => s.layout === 'gmail');
+  const divRender = USE_DIV_RENDER && !gmail;
   const darkEmailBodies = useStore(s => s.darkEmailBodies);
   const [darkChoice, setDarkChoice] = useState({});
   // What the frame last showed, for which message (see MessageBodyView onDarkResult).
@@ -265,9 +271,9 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
   // useMemo so prepared is available in the same render as body.html — no extra frame,
   // no flash of empty content between skeleton-gone and email-shown.
   const prepared = useMemo(() => {
-    if (!USE_DIV_RENDER || !body?.html) return null;
+    if (!divRender || !body?.html) return null;
     return prepareEmailHtml(body.html, windowMode ? `w${message?.id ?? 'preview'}` : String(message?.id ?? 'preview'));
-  }, [body?.html, message?.id, windowMode]);
+  }, [divRender, body?.html, message?.id, windowMode]);
   const outerRef = useRef(null);
   const scaleRef = useRef(null);
   const innerRef = useRef(null);
@@ -788,7 +794,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
   }, []);
 
   const getFindRoot = useCallback(() => {
-    if (!USE_DIV_RENDER && body?.html && iframeRef.current?.contentDocument?.body) {
+    if (!divRender && body?.html && iframeRef.current?.contentDocument?.body) {
       return {
         doc: iframeRef.current.contentDocument,
         root: iframeRef.current.contentDocument.body,
@@ -800,7 +806,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
       root: innerRef.current || scrollContainerRef.current,
       iframe: null,
     };
-  }, [body?.html]);
+  }, [divRender, body?.html]);
 
   const collectFindMatches = useCallback((query, matchCase) => {
     const { doc, root } = getFindRoot();
@@ -1340,7 +1346,8 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
   // Shown dark, and whether this message offers the toggle: only in a dark theme, and only for a
   // body that can be shown dark (utils/darkScheme.js). The experimental div renderer does not
   // apply a sender's dark design, so with it HTML stays as sent.
-  const darkCapable = Boolean(message) && !(USE_DIV_RENDER && body?.html);
+  const darkCapable = Boolean(message) && !(divRender && body?.html);
+  const textParts = gmail && body && !body.html ? splitQuotedHistory(body.text, { subject: message?.subject }) : null;
   const bodyDark = darkCapable && showDark({ body, themeKey: theme, setting: darkEmailBodies, override: darkChoice[message.id] });
   const darkToggleShown = darkCapable && isDarkTheme(theme) && canShowDark(body);
   // What the frame actually shows: HTML asked for dark is left as sent when showing it dark would
@@ -1973,7 +1980,7 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
             // descendants (including the inner email div if email CSS repositions it).
             contain: 'layout',
           }}>
-            {USE_DIV_RENDER ? (
+            {divRender ? (
               // Three-layer structure keeps concerns separate:
               // Outer  — click interception, height/overflow for scale-to-fit,
               //          position:relative + parent contain:layout contain hostile CSS.
@@ -2009,6 +2016,8 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
                 emailScaleRef={emailScaleRef}
                 hasNativeContextTarget={hasNativeContextTarget}
                 onContextMenu={openPaneContextMenu}
+                foldQuoted={gmail}
+                subject={message.subject}
               />
             )}
           </div>
@@ -2056,9 +2065,18 @@ export default function MessagePane({ windowMessageId = null, onWindowClose = nu
             // index.html). A message someone sent in another language should still translate,
             // and React writes this body in one piece, so the translator has nothing of React's
             // to break in here.
-            translate="yes"
-            dangerouslySetInnerHTML={{ __html: linkifyText(body.text) }}
-          />
+            translate={textParts ? undefined : 'yes'}
+            dangerouslySetInnerHTML={textParts ? undefined : { __html: linkifyText(body.text) }}
+          >
+            {textParts && (
+              <>
+                <div translate="yes" dangerouslySetInnerHTML={{ __html: linkifyText(textParts.own.replace(/\s+$/, '')) }} />
+                <TrimmedToggle light={!bodyDark}>
+                  <div translate="yes" dangerouslySetInnerHTML={{ __html: linkifyText(textParts.quoted) }} />
+                </TrimmedToggle>
+              </>
+            )}
+          </div>
         </div>
       )}
       </div>{/* end single scroll container */}
