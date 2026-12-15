@@ -101,6 +101,26 @@ describe('foldQuotedHistory', () => {
     assert.equal(unfolded(appleOut), apple);
   });
 
+  // A gmail_attr that is a sibling of its blockquote is a quote wrapper itself, so the attribution
+  // above the blockquote is already a node: it must not be collected twice, nor judged by the
+  // own-text guard that is meant for attributions the wrappers did not already take.
+  test('a sibling gmail_attr and gmail_quote share one fold, whatever the length of the own text', () => {
+    const attr = '<div class="gmail_attr">On Mon, Jan 5, 2026 at 10:00 Ana &lt;a@x.z&gt; wrote:<br></div>';
+    const quote = '<blockquote class="gmail_quote">Lunch?</blockquote>';
+    for (const own of ['Sure, noon works at the usual place, bring the notes along with you.', 'Ok']) {
+      const html = `<div>${own}</div>${attr}${quote}`;
+      const out = fold(html);
+      const root = doc.createElement('div');
+      root.innerHTML = out;
+      const details = root.querySelectorAll('details');
+      assert.equal(details.length, 1, `one fold for own text "${own}"`);
+      assert.match(details[0].textContent, /On Mon, Jan 5, 2026[\s\S]*Lunch\?/);
+      assert.equal(root.firstElementChild.textContent, own);
+      assert.doesNotMatch(root.firstElementChild.textContent, /Lunch|wrote/);
+      assert.equal(unfolded(out), html, 'opening it shows the email exactly as sent');
+    }
+  });
+
   test('proxied images stay lazy inside folded history', () => {
     const html = fold(REPLY.replace('Lunch?', `${`<img src="${PROXY}0">`.repeat(5)}Lunch?`));
     // Proxied images past the first few still wait for the reader, inside the fold too.

@@ -220,9 +220,10 @@ export function trailingQuoteNodes(root, { subject = '', extended = false } = {}
     if (!seg.node || !before[i] || after[i] || isForwardWrapper(seg.node) || inOutlook(seg.node)) continue;
     // An attribution above it is the quote's: with nothing of the sender's above that, the quote
     // is the whole message. Reader-only, so the AI cut's #647 baseline leaves the attribution in view.
+    // One that is a wrapper itself (div.gmail_attr) is already a node of its own, and the fold groups it.
     if (extended) {
       const attribution = previousElement(seg.node);
-      if (attributionLine(attribution)) {
+      if (attributionLine(attribution) && !attribution.matches(QUOTE_WRAPPER_SELECTOR)) {
         if (before[i] <= nodeText(attribution).replace(/\s+/g, ' ').trim().length) continue;
         nodes.push(attribution);
       }
