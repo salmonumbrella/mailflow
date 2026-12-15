@@ -137,14 +137,16 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
         const picked = ordered.find(message => message.id === pickedRef.current);
         const opened = accountId && picked && picked.account_id !== accountId
           ? new Set()
-          : (gmailRef.current ? unreadExpandedMessageIds : initialExpandedMessageIds)(inAccount(ordered, accountId));
+          : (gmail ? unreadExpandedMessageIds : initialExpandedMessageIds)(inAccount(ordered, accountId));
         setExpanded(opened);
-        setFolded(gmailRef.current ? foldedMessageIds(ordered, opened) : new Set());
+        setFolded(gmail ? foldedMessageIds(ordered, opened) : new Set());
       })
       .catch(err => { if (!cancelled) setError(err.message); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [threadId, folder, unified, accountId]);
+    // The layout is a dependency because List first and Gmail share this mounted reader: switching
+    // between them with a conversation open reads it again, and it opens the way the layout does.
+  }, [threadId, folder, unified, accountId, gmail]);
 
   // A reply that lands while the conversation is open shows up in its list row (the count and
   // date change) but the pane fetched once, so it stayed out until the conversation was opened
@@ -166,15 +168,16 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
     api.getThread(threadId, folder, unified)
       .then(data => {
         if (cancelled) return;
-        const prev = messagesRef.current;
-        if (!prev.length) return;
-        const next = normalizeConversation(applyReadGuard(applyDeleteGuard(data?.messages || []), prev));
-        setMessages(next);
+        setMessages(prev => {
+          if (!prev.length) return prev;
+          return normalizeConversation(applyReadGuard(applyDeleteGuard(data?.messages || []), prev));
+        });
         // The Gmail layout opens an unread arrival of accountId's, as it does on load; cards the
-        // reader already closed stay closed, and the other account's copies stay unopened.
-        if (gmailRef.current) {
-          const known = new Set(prev.map(message => message.id));
-          const arrived = inAccount(next, accountId).filter(message => !known.has(message.id) && !message.is_read).map(message => message.id);
+        // reader already closed stay closed, and the other account's copies stay unopened. Only
+        // this reads the messages shown, through the ref; the update above stays functional.
+        if (gmailRef.current && messagesRef.current.length) {
+          const known = new Set(messagesRef.current.map(message => message.id));
+          const arrived = inAccount(applyDeleteGuard(data?.messages || []), accountId).filter(message => !known.has(message.id) && !message.is_read).map(message => message.id);
           if (arrived.length) setExpanded(open => new Set([...open, ...arrived]));
         }
       })

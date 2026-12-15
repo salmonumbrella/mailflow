@@ -429,6 +429,38 @@ describe('trailingQuoteNodes (extended: the reader fold)', () => {
   });
 });
 
+// The reader fold runs this detector on untrusted HTML each time a message opens, so the work has to
+// grow with the size of the body, not with its square. Counted as child-list reads, which does not
+// depend on the machine: the same hostile shape at twice the depth must cost about twice as much.
+describe('trailingQuoteNodes (extended) on hostile nesting', () => {
+  const countedRun = html => {
+    const root = dom.window.document.createElement('div');
+    root.innerHTML = html;
+    const proto = dom.window.Node.prototype;
+    const original = Object.getOwnPropertyDescriptor(proto, 'childNodes');
+    let reads = 0;
+    Object.defineProperty(proto, 'childNodes', { ...original, get() { reads++; return original.get.call(this); } });
+    try {
+      const nodes = trailingQuoteNodes(root, { subject: 'Re: Plans', extended: true });
+      return { reads, nodes };
+    } finally {
+      Object.defineProperty(proto, 'childNodes', original);
+    }
+  };
+  const nested = depth => `<p>Own line.</p>${'<blockquote>'.repeat(depth)}deep text${'</blockquote>'.repeat(depth)}`;
+  // Each level is followed by a quote, so every level asks what the element just above it says.
+  const beside = depth => `<p>Own line.</p>${'<div>'.repeat(depth)}deep text${'<blockquote>x</blockquote></div>'.repeat(depth)}`;
+
+  for (const [name, shape] of [['nested plain blockquotes', nested], ['a quote after each nested level', beside]]) {
+    it(`reads ${name} in work that grows with the depth, not its square`, () => {
+      const small = countedRun(shape(700));
+      const large = countedRun(shape(1400));
+      assert.deepEqual(large.nodes, [], 'nothing here quotes mail');
+      assert.ok(large.reads < small.reads * 3, `reads ${small.reads} at 700, ${large.reads} at 1400`);
+    });
+  }
+});
+
 describe('quotedHistoryStart and splitQuotedHistory', () => {
   const REPLY = 'Sure, noon works\n\nOn Mon, Jan 5, 2026 at 10:00 Ana <a@x.z> wrote:\n> Lunch?\n>\n> > Hungry\n';
 

@@ -71,11 +71,13 @@ const BLOCK_TAGS = new Set([
 // Visible text of a node with block boundaries as newlines: textContent alone welds
 // paragraphs into one run, and both the extraction and the quote/forward checks below
 // read line shapes ("first line is a marker", "From: … / Sent: … on their own lines").
-function nodeText(node, keepQuotes) {
+function nodeText(node, keepQuotes, limit = Infinity) {
   const out = [];
+  let left = limit;
   const walk = (current) => {
     for (const child of current.childNodes) {
-      if (child.nodeType === 3 /* text */) { out.push(child.nodeValue); continue; }
+      if (--left < 0) return;
+      if (child.nodeType === 3 /* text */) { out.push(child.nodeValue.slice(0, left)); left -= child.nodeValue.length; continue; }
       if (child.nodeType !== 1 /* element */) continue;
       const name = child.tagName.toLowerCase();
       if (name === 'br') { out.push('\n'); continue; }
@@ -128,14 +130,19 @@ function isForwardWrapper(node) {
   return node.tagName !== 'BLOCKQUOTE' && !node.querySelector('blockquote');
 }
 
-// A blockquote whose class or attribute the server's sanitizer dropped (Apple Mail's and
-// Thunderbird's type=cite) still quotes mail when an attribution names who wrote it and when:
+// A blockquote without type=cite (the sanitizer keeps it now, but mail saved before it did, and
+// other clients' quotes, lack it) still quotes mail when an attribution names who wrote it and when:
 // on the element just above it (Thunderbird's moz-cite-prefix, Apple's "On … wrote:" div), or
 // on its own first line. A blockquote without one stays content (#647 review).
+//
+// Both are read through ATTRIBUTION_READ, because these probes run on every such blockquote of an
+// untrusted body: reading each one's whole subtree is quadratic once they nest. An attribution is
+// one line under 240 characters (QUOTE_INTRO_RE), so what lies beyond the budget cannot be one.
+const ATTRIBUTION_READ = 512;
 function attributionLine(node) {
   if (node?.nodeType !== 1 /* element */) return false;
   if (node.classList.contains('moz-cite-prefix')) return true;
-  const lines = nodeText(node).split('\n').filter(line => line.trim());
+  const lines = nodeText(node, false, ATTRIBUTION_READ).split('\n').filter(line => line.trim());
   return lines.length === 1 && QUOTE_INTRO_RE.test(lines[0]) && looksAttributed(lines[0]);
 }
 
@@ -150,7 +157,7 @@ function previousElement(node) {
 function isAttributedBlockquote(node) {
   if (node.tagName !== 'BLOCKQUOTE') return false;
   if (attributionLine(previousElement(node))) return true;
-  const first = nodeText(node).split('\n').find(line => line.trim());
+  const first = nodeText(node, false, ATTRIBUTION_READ).split('\n').find(line => line.trim());
   return Boolean(first) && QUOTE_INTRO_RE.test(first) && looksAttributed(first);
 }
 

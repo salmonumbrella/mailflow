@@ -162,6 +162,33 @@ describe('which messages open', () => {
   });
 });
 
+describe('switching layouts with the conversation open', () => {
+  // List first and the Gmail layout keep the same reader mounted (MailApp), so the switch has to
+  // apply the new layout's presentation to the conversation already on screen.
+  const switchTo = async layout => { await React.act(async () => { useStore.setState({ layout }); }); await settle(); };
+
+  test('List first to Gmail folds the older messages and opens the unread ones', async () => {
+    thread = threadOf(7, { 2: { is_read: false } });
+    useStore.setState({ layout: 'list' });
+    await open();
+    assert.equal(folds().length, 0);
+    assert.deepEqual(openIds(), ['m7']);
+    await switchTo('gmail');
+    assert.deepEqual(foldCounts(), ['4']);
+    assert.deepEqual(shownIds(), ['m1', 'm2', 'm7']);
+    assert.deepEqual(openIds(), ['m2', 'm7']);
+  });
+
+  test('Gmail back to List first shows every message again', async () => {
+    await open();
+    assert.deepEqual(foldCounts(), ['5']);
+    await switchTo('list');
+    assert.equal(folds().length, 0);
+    assert.equal(shownIds().length, 7);
+    assert.deepEqual(openIds(), ['m7']);
+  });
+});
+
 describe('Expand all and Collapse all', () => {
   test('Expand all opens every message, folded ones too; Collapse all closes every one and folds again', async () => {
     await open();
