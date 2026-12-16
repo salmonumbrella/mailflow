@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "verification/ci-786-split-gmail-layout-c41cac3e"]
   pull_request:
     branches: ["main"]
 
