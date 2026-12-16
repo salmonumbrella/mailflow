@@ -8,8 +8,12 @@ import { useStore } from '../store/index.js';
 import {
   normalizeConversation,
   initialExpandedMessageIds,
+  unreadExpandedMessageIds,
+  foldedMessageIds,
+  foldConversation,
   newestConversationMessage,
 } from '../utils/conversation.js';
+import { openReplyFromMessage, openForwardFromMessage, resolveReplyRecipients } from '../utils/composeFromMessage.js';
 import { archiveThread, deleteThread, spamThread, moveThread, snoozeThread, inAccount, otherAccountsDraft } from '../utils/threadActions.js';
 import { listFolderScope } from '../utils/roleViews.js';
 import { advanceSelectionAfterRemoval, adjacentRow, openAdjacentRow } from '../utils/listSelection.js';
@@ -19,10 +23,13 @@ import { buildPrintDocument, openPrintWindow, printInWindow } from '../utils/pri
 import ConversationMessageCard from './ConversationMessageCard.jsx';
 import { aiReplyAvailable } from '../utils/aiReply.js';
 import ContextMenu from './ContextMenu.jsx';
-import { prefetchBody } from '../utils/bodyCache.js';
+import { prefetchBody, bodyCache } from '../utils/bodyCache.js';
 import { applyReadGuard } from '../utils/pendingReads.js';
 import { applyDeleteGuard } from '../utils/pendingDeletes.js';
-import { ActionBtn, ArchiveIcon, MoveIcon, SnoozeIcon, SpamIcon, PrintIcon, TrashIcon, useShortcutTitle } from './MessageActions.jsx';
+import {
+  ActionBtn, ArchiveIcon, MoveIcon, SnoozeIcon, SpamIcon, PrintIcon, TrashIcon, ExpandAllIcon, CollapseAllIcon,
+  ReplyIcon, ReplyAllIcon, ForwardIcon, useShortcutTitle,
+} from './MessageActions.jsx';
 import { PluginSlot } from '../plugins/PluginSlot.jsx';
 import { shortcutBus } from '../utils/shortcutBus.js';
 import { topOpenMessageWindow } from '../utils/messageHotkeys.js';
@@ -73,8 +80,15 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
   const setSelectedMessage = useStore(s => s.setSelectedMessage);
   const updateMessage = useStore(s => s.updateMessage);
   const plaintextEmail = useStore(s => s.plaintextEmail);
+  // The Gmail layout (#781): unread messages open too, older ones fold, Expand all and Collapse all,
+  // and Reply, Reply all and Forward under the last message.
+  const gmail = useStore(s => s.layout === 'gmail');
+  const openCompose = useStore(s => s.openCompose);
+  const folders = useStore(s => s.folders);
   const [messages, setMessages] = useState([]);
   const [expanded, setExpanded] = useState(() => new Set());
+  // The messages folded into "N older messages" until the reader opens the fold.
+  const [folded, setFolded] = useState(() => new Set());
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
   // { x, y, view, message } — the move and snooze pickers are ContextMenu's, opened straight
@@ -94,6 +108,10 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
   // Read when the conversation arrives, without making the pick a reason to fetch it again.
   const pickedRef = useRef(selectedMessageId);
   pickedRef.current = selectedMessageId;
+  const gmailRef = useRef(gmail);
+  gmailRef.current = gmail;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
 
   useEffect(() => {
     if (!threadId) { setMessages([]); return; }
@@ -115,20 +133,26 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
         // read. When the reader picked the other account's copy under the row, that copy opens on
         // its own (the effect below): opening the row's copy beside it would mark that read too,
         // behind a list row whose unread count does not follow.
+        // The Gmail layout opens the unread ones too, as Gmail does.
         const picked = ordered.find(message => message.id === pickedRef.current);
-        setExpanded(accountId && picked && picked.account_id !== accountId
+        const opened = accountId && picked && picked.account_id !== accountId
           ? new Set()
-          : initialExpandedMessageIds(inAccount(ordered, accountId)));
+          : (gmail ? unreadExpandedMessageIds : initialExpandedMessageIds)(inAccount(ordered, accountId));
+        setExpanded(opened);
+        setFolded(gmail ? foldedMessageIds(ordered, opened) : new Set());
       })
       .catch(err => { if (!cancelled) setError(err.message); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [threadId, folder, unified, accountId]);
+    // The layout is a dependency because List first and Gmail share this mounted reader: switching
+    // between them with a conversation open reads it again, and it opens the way the layout does.
+  }, [threadId, folder, unified, accountId, gmail]);
 
   // A reply that lands while the conversation is open shows up in its list row (the count and
   // date change) but the pane fetched once, so it stayed out until the conversation was opened
   // again. When the row changes the conversation is read again in place: the cards keep how they
-  // were opened, and the new message comes in collapsed, since opening a card marks it read.
+  // were opened, and the new message comes in collapsed, since opening a card marks it read. The
+  // Gmail layout opens an unread one, as it does when the conversation loads.
   const listedVersion = useStore(s => {
     if (!threadId) return null;
     const row = (s.searchQuery?.trim() ? s.searchResults : s.messages)
@@ -148,6 +172,14 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
           if (!prev.length) return prev;
           return normalizeConversation(applyReadGuard(applyDeleteGuard(data?.messages || []), prev));
         });
+        // The Gmail layout opens an unread arrival of accountId's, as it does on load; cards the
+        // reader already closed stay closed, and the other account's copies stay unopened. Only
+        // this reads the messages shown, through the ref; the update above stays functional.
+        if (gmailRef.current && messagesRef.current.length) {
+          const known = new Set(messagesRef.current.map(message => message.id));
+          const arrived = inAccount(applyDeleteGuard(data?.messages || []), accountId).filter(message => !known.has(message.id) && !message.is_read).map(message => message.id);
+          if (arrived.length) setExpanded(open => new Set([...open, ...arrived]));
+        }
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -174,14 +206,21 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
     ? (openedOnNewest && messages.some(message => message.id === openedOnNewest) ? openedOnNewest : null)
       ?? newestConversationMessage(inAccount(messages, accountId))?.id ?? selectedMessageId
     : selectedMessageId;
+  // The Gmail layout runs this once per pick and per conversation landing: on any change to the
+  // messages (a card marking itself read, a reply read in) it reopened the picked card after the
+  // reader had closed it, by hand or with Collapse all. Other layouts keep running it on each change.
+  const focusedRef = useRef(null);
   useEffect(() => {
     if (!selectedHere || !focusedId) return;
+    const key = `${loadedConversation}\n${focusedId}`;
+    if (gmail && focusedRef.current === key) return;
+    focusedRef.current = key;
     setExpanded(prev => (prev.has(focusedId) ? prev : new Set(prev).add(focusedId)));
     // Long threads run past the fold, so the message that was asked for is brought into
     // view rather than being opened somewhere off screen.
     const card = stackRef.current?.querySelector(`[data-message-id="${focusedId}"]`);
     card?.scrollIntoView?.({ block: 'nearest' });
-  }, [selectedHere, focusedId, messages]);
+  }, [selectedHere, focusedId, loadedConversation, gmail, messages]);
 
   // Swiping on a phone (#229), as in the single-message pane: from the left edge back to the list,
   // and left and right for the next and previous row of the list, which may be a conversation or a
@@ -197,6 +236,39 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
+
+  // Expand all keeps to accountId's copies, as opening does, since opening a card marks it read.
+  // Each is offered wherever it has something to do. Collapse all closes every card and folds the
+  // older ones again.
+  const ownMessages = inAccount(messages, accountId);
+  const allExpanded = ownMessages.length > 0 && ownMessages.every(message => expanded.has(message.id));
+  const anyExpanded = ownMessages.length > 1 && ownMessages.some(message => expanded.has(message.id));
+  const expandAll = () => {
+    setExpanded(prev => new Set([...prev, ...ownMessages.map(message => message.id)]));
+    setFolded(new Set());
+  };
+  const collapseAll = () => {
+    setExpanded(new Set());
+    setFolded(foldedMessageIds(messages, new Set()));
+  };
+  const unfold = ids => setFolded(prev => {
+    const next = new Set(prev);
+    for (const id of ids) next.delete(id);
+    return next;
+  });
+
+  // The reply row under the last message answers the last received or sent message of accountId's
+  // copies, from its own account, as that card's own Reply does. A draft or a trashed copy has its
+  // own card controls and is not the one to answer.
+  const lastMessage = ownMessages.filter(message => !message.is_draft && !message.in_trash).at(-1) ?? null;
+  const replyRecipients = lastMessage
+    ? resolveReplyRecipients(lastMessage, accounts.find(account => account.id === lastMessage.account_id), folders)
+    : null;
+  const canReplyAll = Boolean(replyRecipients) && replyRecipients.to.length + replyRecipients.cc.length > 1;
+  // The card's body when it has one, as its own buttons hand theirs over.
+  const lastBody = async id => bodyCache.get(id) ?? api.getMessageBody(id);
+  const replyToLast = replyAll => openReplyFromMessage(lastMessage, { accounts, folders, openCompose, getMessageBody: lastBody, replyAll });
+  const forwardLast = () => openForwardFromMessage(lastMessage, { openCompose, getMessageBody: lastBody });
 
   // An action can find nothing to take: no copy of accountId at all (a link to a message of an
   // account the thread route leaves out, a disabled one), no INBOX copy to snooze, only mail the
@@ -395,6 +467,16 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
         <ActionBtn onClick={() => runAction('spam', spamThread)} label={t('contextMenu.markAsSpam')} title={withShortcut(t('contextMenu.markAsSpam'), 'markSpam')} touch={isMobile}>
           <SpamIcon />
         </ActionBtn>
+        {gmail && !allExpanded && ownMessages.length > 1 && (
+          <ActionBtn onClick={expandAll} label={t('message.expandAll')} touch={isMobile}>
+            <ExpandAllIcon />
+          </ActionBtn>
+        )}
+        {gmail && anyExpanded && (
+          <ActionBtn onClick={collapseAll} label={t('message.collapseAll')} touch={isMobile}>
+            <CollapseAllIcon />
+          </ActionBtn>
+        )}
         <ActionBtn onClick={printConversation} label={t('message.printConversation')} touch={isMobile}>
           <PrintIcon />
         </ActionBtn>
@@ -462,20 +544,79 @@ export default function ConversationPane({ threadId, folder, unified = false, ac
           background: 'var(--bg-primary)',
         }}
       >
-        {messages.map(message => (
-          <ConversationMessageCard
-            key={message.id}
-            message={message}
-            expanded={expanded.has(message.id)}
-            selected={message.id === focusedId}
-            onToggle={toggle}
-            onUpdate={updateConversationMessage}
-            aiEnabled={aiEnabled}
-            aiReplyEnabled={aiReplyEnabled}
-          />
-        ))}
+        {(gmail ? foldConversation(messages, { foldedIds: folded, expandedIds: expanded }) : messages.map(message => ({ message })))
+          .map(item => (item.fold ? (
+            <FoldRow key={`fold-${item.fold[0]}`} count={item.fold.length} onOpen={() => unfold(item.fold)} />
+          ) : (
+            <ConversationMessageCard
+              key={item.message.id}
+              message={item.message}
+              expanded={expanded.has(item.message.id)}
+              selected={item.message.id === focusedId}
+              onToggle={toggle}
+              onUpdate={updateConversationMessage}
+              aiEnabled={aiEnabled}
+              aiReplyEnabled={aiReplyEnabled}
+              foldQuoted={gmail}
+            />
+          )))}
+        {gmail && lastMessage && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '8px 0 4px' }}>
+            <ReplyPill onClick={() => replyToLast(false)} label={t('message.reply')}><ReplyIcon /></ReplyPill>
+            {canReplyAll && <ReplyPill onClick={() => replyToLast(true)} label={t('message.replyAll')}><ReplyAllIcon /></ReplyPill>}
+            <ReplyPill onClick={forwardLast} label={t('message.forward')}><ForwardIcon /></ReplyPill>
+          </div>
+        )}
       </div>
       </SwipePager>
     </div>
+  );
+}
+
+// "N older messages" (the Gmail layout): a rule that opens the fold.
+function FoldRow({ count, onOpen }) {
+  const { t } = useTranslation();
+  const [hov, setHov] = useState(false);
+  const label = t('message.olderMessages', { count });
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title={label}
+      onMouseEnter={() => setHov(true)}
+      onMouseLeave={() => setHov(false)}
+      style={{
+        display: 'flex', alignItems: 'center', gap: 10, width: '100%', margin: '0 0 8px', padding: '6px 12px',
+        border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer', font: 'inherit', fontSize: 13,
+        background: hov ? 'var(--bg-hover)' : 'var(--bg-secondary)', color: 'var(--text-secondary)',
+      }}
+    >
+      <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <polyline points="7 15 12 20 17 15"/><polyline points="7 9 12 4 17 9"/>
+      </svg>
+      <span>{label}</span>
+    </button>
+  );
+}
+
+// Reply, Reply all and Forward under the last message (the Gmail layout): outlined pills.
+function ReplyPill({ children, label, onClick }) {
+  const [hov, setHov] = useState(false);
+  return (
+    <button
+      type="button"
+      className="btn-press"
+      onClick={onClick}
+      onMouseEnter={() => setHov(true)}
+      onMouseLeave={() => setHov(false)}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderRadius: 18, cursor: 'pointer',
+        font: 'inherit', fontSize: 13, border: '1px solid var(--border)',
+        background: hov ? 'var(--bg-hover)' : 'transparent', color: 'var(--text-primary)',
+      }}
+    >
+      {children}
+      {label}
+    </button>
   );
 }

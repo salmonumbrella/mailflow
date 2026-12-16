@@ -41,7 +41,7 @@ registerHooks({
     }
     // import.meta.env is Vite's; Node has no equivalent, so point it at a stub object.
     const shimViteEnv = (code) => code.replaceAll('import.meta.env', 'globalThis.__VITE_ENV__');
-    if (url.endsWith('.jsx')) {
+    if (new URL(url).pathname.endsWith('.jsx')) {
       const code = readFileSync(new URL(url), 'utf8');
       const out = transform(code, { transforms: ['jsx'], jsxRuntime: 'automatic', filePath: url });
       return { format: 'module', shortCircuit: true, source: shimViteEnv(out.code) };
@@ -771,6 +771,139 @@ describe('message body rendering', () => {
     await open('t1');
     const after = document.querySelector('iframe');
     if (after) assert.notEqual(after.style.height, '2400px', 'height must not carry across messages');
+  });
+});
+
+describe('quoted history in the Gmail layout', () => {
+  const REPLY = '<div>Sure, noon works</div><div class="gmail_quote gmail_quote_container">'
+    + '<div class="gmail_attr">On Mon, Jan 5, 2026 at 10:00 Ana &lt;a@x.z&gt; wrote:<br></div>'
+    + '<blockquote class="gmail_quote">Lunch?<div class="gmail_quote">On Sun, Jan 4, 2026 Bo wrote:<blockquote>Hungry</blockquote></div></blockquote></div>';
+  const TEXT = 'Sure, noon works\n\nOn Mon, Jan 5, 2026 at 10:00 Ana <a@x.z> wrote:\n> Lunch?\n>\n> > Hungry';
+  const MSGS = [
+    { ...MSG_A, id: 'q1', uid: 21, subject: 'Re: Lunch' },
+    { ...MSG_A, id: 'q2', uid: 22, subject: 'Re: Lunch' },
+    { ...MSG_A, id: 'q3', uid: 23, subject: 'Fwd: Lunch' },
+    { ...MSG_A, id: 'q5', uid: 25, subject: 'WG: Mittag' },
+  ];
+  const BODIES = {
+    q1: { html: REPLY, text: '', attachments: [] },
+    q2: { html: '', text: TEXT, attachments: [] },
+    q3: { html: REPLY, text: '', attachments: [] },
+    q5: { html: '', text: TEXT, attachments: [] },
+  };
+  let originalFetch;
+
+  before(() => {
+    globalThis.requestAnimationFrame ??= cb => setTimeout(() => cb(Date.now()), 0);
+    dom.window.requestAnimationFrame ??= globalThis.requestAnimationFrame;
+    originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      const id = /\/messages\/([^/]+)\/body/.exec(String(url))?.[1];
+      return { ok: true, status: 200, json: async () => (BODIES[id] ?? {}), text: async () => '' };
+    };
+    useStore.getState().setMessages?.([MSG_A, MSG_B, ...MSGS]);
+  });
+  after(() => {
+    globalThis.fetch = originalFetch;
+    useStore.setState({ layout: 'comfortable' });
+  });
+
+  // setState picks the layout directly: setLayout would also save the preference and reconcile the
+  // navigation, which these tests are not about.
+  const open = async (id, layout) => {
+    await React.act(async () => {
+      useStore.setState({ layout });
+      useStore.getState().setSelectedMessage(id);
+      root.render(React.createElement(MessagePane, { key: `${layout}-${id}` }));
+    });
+    await React.act(async () => { await new Promise(r => setTimeout(r, 30)); });
+  };
+  const frameDoc = () => new dom.window.DOMParser()
+    .parseFromString(document.querySelector('iframe')?.getAttribute('srcdoc') ?? '', 'text/html');
+  const bodyCard = () => [...document.querySelectorAll('.msg-card')].find(el => /noon works/.test(el.textContent));
+
+  // Gmail shows the sandboxed frame even with the experimental div renderer on (MessagePane's
+  // `divRender = USE_DIV_RENDER && !gmail`): the history is folded in the frame, and no div body
+  // is in the pane's own document. Booleans, not nodes: a failed assertion on a DOM node would make
+  // assert serialize the whole document.
+  test('Gmail keeps the sandboxed frame, and folds in it, when the experimental div renderer is enabled', async () => {
+    globalThis.__VITE_ENV__.VITE_EMAIL_DIV_RENDER = 'true';
+    try {
+      const { default: DivEnabledPane } = await import('./MessagePane.jsx?divRender');
+      const show = async layout => {
+        await React.act(async () => {
+          useStore.setState({ layout });
+          useStore.getState().setSelectedMessage('q1');
+          root.render(React.createElement(DivEnabledPane, { key: `div-${layout}` }));
+        });
+        await React.act(async () => { await new Promise(r => setTimeout(r, 30)); });
+      };
+      // The flag is in effect: outside Gmail the body is a div in this document, with no frame.
+      await show('comfortable');
+      assert.equal(document.querySelector('[data-mailflow-email]') !== null, true, 'the flag turns the div renderer on');
+      assert.equal(document.querySelector('iframe') === null, true);
+      await show('gmail');
+      assert.equal(document.querySelector('iframe') !== null, true, 'Gmail renders the frame');
+      assert.equal(document.querySelector('[data-mailflow-email]') === null, true, 'no div body');
+      assert.equal(document.querySelector('details.mf-quoted-history') === null, true, 'no fold outside the frame');
+      const details = frameDoc().querySelector('#mf-scale-wrapper details.mf-quoted-history');
+      assert.equal(details !== null, true, 'the history is folded in the frame');
+      assert.equal(/Lunch\?[\s\S]*Hungry/.test(details?.textContent ?? ''), true);
+    } finally {
+      delete globalThis.__VITE_ENV__.VITE_EMAIL_DIV_RENDER;
+    }
+  });
+
+  test('an HTML reply\'s quoted chain is behind a closed toggle in its frame', async () => {
+    await open('q1', 'gmail');
+    const details = frameDoc().querySelector('#mf-scale-wrapper details.mf-quoted-history');
+    assert.ok(details, 'the quoted chain is folded');
+    assert.equal(details.open, false);
+    assert.match(details.textContent, /Lunch\?[\s\S]*Hungry/, 'the whole chain, nested quotes too');
+    assert.equal(details.querySelector('.mf-quoted-history-show').title, 'message.showTrimmed');
+    assert.equal(details.querySelector('.mf-quoted-history-hide').title, 'message.hideTrimmed');
+    const shown = frameDoc().getElementById('mf-scale-wrapper').cloneNode(true);
+    shown.querySelector('details').remove();
+    assert.match(shown.textContent, /Sure, noon works/);
+  });
+
+  test('a plain-text reply\'s history is behind a toggle whose title follows it', async () => {
+    await open('q2', 'gmail');
+    const card = bodyCard();
+    const details = card.querySelector('details.mail-trimmed-text');
+    assert.ok(details);
+    assert.match(details.textContent, /On Mon, Jan 5, 2026[\s\S]*> Lunch\?[\s\S]*> > Hungry/);
+    assert.doesNotMatch(card.textContent.replace(details.textContent, ''), /Lunch/);
+    const summary = details.querySelector('summary');
+    assert.equal(summary.textContent, '•••');
+    assert.equal(summary.title, 'message.showTrimmed');
+    await React.act(async () => {
+      details.open = true;
+      details.dispatchEvent(new dom.window.Event('toggle'));
+    });
+    assert.equal(summary.title, 'message.hideTrimmed');
+    for (const part of card.querySelectorAll(':scope > div')) assert.equal(part.getAttribute('translate'), 'yes');
+  });
+
+  // What counts as trailing history (forwards, localized ones, a body that is only the quote, ...) is
+  // decided in aiMessageText.js. Here, that each fold gets the message's subject: a forward is shown whole.
+  test('a forward is shown whole, by its subject, in both kinds of body', async () => {
+    await open('q3', 'gmail');
+    assert.equal(frameDoc().querySelector('details') === null, true, 'a forward');
+    await open('q5', 'gmail');
+    assert.equal(bodyCard().querySelector('details') === null, true, 'a German forward');
+    assert.match(bodyCard().textContent, /> Lunch\?/);
+  });
+
+  test('in another layout both bodies are shown whole', async () => {
+    await open('q1', 'comfortable');
+    assert.equal(frameDoc().querySelector('details'), null);
+    assert.match(frameDoc().getElementById('mf-scale-wrapper').textContent, /Lunch\?/);
+    await open('q2', 'comfortable');
+    const card = bodyCard();
+    assert.equal(card.querySelector('details'), null);
+    assert.match(card.textContent, /> Lunch\?/);
+    assert.equal(card.getAttribute('translate'), 'yes');
   });
 });
 
