@@ -215,20 +215,23 @@ export function trailingQuoteNodes(root, { subject = '', extended = false } = {}
   const outlook = extended ? outlookHistoryNodes(root, subject) : [];
   const inOutlook = node => outlook.some(held => held === node || held.contains?.(node));
   const nodes = [];
+  const collected = new Set();
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
     if (!seg.node || !before[i] || after[i] || isForwardWrapper(seg.node) || inOutlook(seg.node)) continue;
     // An attribution above it is the quote's: with nothing of the sender's above that, the quote
     // is the whole message. Reader-only, so the AI cut's #647 baseline leaves the attribution in view.
-    // One that is a wrapper itself (div.gmail_attr) is already a node of its own, and the fold groups it.
+    // One that is a wrapper itself (div.gmail_attr), or a cite-stripped blockquote that holds only
+    // the attribution, is already a node of its own (`collected`), and the fold groups it.
     if (extended) {
       const attribution = previousElement(seg.node);
-      if (attributionLine(attribution) && !attribution.matches(QUOTE_WRAPPER_SELECTOR)) {
+      if (attributionLine(attribution) && !attribution.matches(QUOTE_WRAPPER_SELECTOR) && !collected.has(attribution)) {
         if (before[i] <= nodeText(attribution).replace(/\s+/g, ' ').trim().length) continue;
         nodes.push(attribution);
       }
     }
     nodes.push(seg.node);
+    collected.add(seg.node);
   }
   // In document order, as the fold groups neighbours.
   return nodes.concat(outlook).sort((a, b) => (a.compareDocumentPosition(b) & 4 /* FOLLOWING */ ? -1 : 1));

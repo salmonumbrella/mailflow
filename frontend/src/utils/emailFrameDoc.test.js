@@ -121,6 +121,32 @@ describe('foldQuotedHistory', () => {
     }
   });
 
+  // The same shape with plain blockquotes (a cite-stripped quote): the first holds only the
+  // attribution and is a quote segment itself, so the second must not collect it again, whether
+  // that dropped the quote from the fold (short own text) or nested a second toggle (long).
+  for (const [name, own] of [['long', 'Sure, noon works at the usual place, bring the notes along with you.'], ['short', 'Ok']]) {
+    test(`plain sibling blockquotes holding the attribution and the quoted body share one fold (${name} own text)`, () => {
+      const attr = '<blockquote>On 5 Jan 2026, at 10:00, Ana &lt;a@x.z&gt; wrote:</blockquote>';
+      const quote = '<blockquote>Lunch?</blockquote>';
+      const html = `<div>${own}</div>${attr}${quote}`;
+      const out = fold(html);
+      const root = doc.createElement('div');
+      root.innerHTML = out;
+      const details = root.querySelectorAll('details');
+      assert.equal(details.length, 1, 'one fold, none nested');
+      assert.match(details[0].textContent, /On 5 Jan 2026[\s\S]*Lunch\?/);
+      assert.equal(root.firstElementChild.textContent, own);
+      assert.doesNotMatch(root.firstElementChild.textContent, /Lunch|wrote/);
+      assert.equal(root.textContent.split('Lunch?').length, 2, 'the quote appears once');
+      assert.equal(unfolded(out), html, 'opening it shows the email exactly as sent');
+    });
+  }
+
+  test('plain sibling blockquotes with no own text above stay the whole message', () => {
+    const html = '<blockquote>On 5 Jan 2026, at 10:00, Ana &lt;a@x.z&gt; wrote:</blockquote><blockquote>Lunch?</blockquote>';
+    assert.equal(fold(html), html);
+  });
+
   test('proxied images stay lazy inside folded history', () => {
     const html = fold(REPLY.replace('Lunch?', `${`<img src="${PROXY}0">`.repeat(5)}Lunch?`));
     // Proxied images past the first few still wait for the reader, inside the fold too.
