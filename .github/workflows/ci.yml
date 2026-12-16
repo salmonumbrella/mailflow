@@ -4,7 +4,7 @@ on:
   push:
     branches: ["main"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "verification/ci-786-split-gmail-layout-base-24f8bf0d"]
 
 jobs:
   backend:
